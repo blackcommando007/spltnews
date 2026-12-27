@@ -1,0 +1,23 @@
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Next.js
+node_modules/
+web/.next/
+web/out/
+web/build/
+.vercel
+
+# OS / IDE
+.DS_Store
+*.log

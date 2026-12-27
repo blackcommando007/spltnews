@@ -1,0 +1,435 @@
+{
+  "generated_at": "2026-12-27T13:20:53.228342+00:00",
+  "dry_run": true,
+  "mock_nli": true,
+  "total_latency_ms": 1.65,
+  "story_count": 1,
+  "rejected_claim_count": 1,
+  "stories": [
+    {
+      "cluster_id": "dryrun_synthetic_001",
+      "story_id": "mock_ai_agents_001",
+      "significance_score": 8,
+      "briefing": {
+        "story_id": "mock_ai_agents_001",
+        "headline": "AI agents move from demos to supervised office work",
+        "dek": "New agent tools can plan multi-step tasks, but employers still want a human checking the work.",
+        "domains": [
+          "AI",
+          "Technology",
+          "Business"
+        ],
+        "regions": [
+          "US",
+          "SG",
+          "EU"
+        ],
+        "body": {
+          "what_happened": "Several large software firms have begun rolling out AI agents that can break a goal into steps, use workplace apps, and draft or code under human supervision, according to the sample source chunks. The shift is from chatbots that answer one prompt to systems that carry out a workflow and report back for approval.",
+          "why_it_matters": "The bottleneck is moving from generating text to verifying it. Firms gain speed on routine research, support and coding tasks, but errors can now propagate across several steps before a person notices. That makes audit trails, permissions and evaluation tests as commercially important as the underlying model.",
+          "what_happens_next": "Watch whether employers publish error rates from real deployments, whether regulators treat agent actions as the deploying firm's responsibility, and whether universities redesign assessments around supervised tool use rather than prohibition alone."
+        },
+        "include_gen_z_implications": true,
+        "gen_z_implications": "For students, the shift matters less as a new app and more as a change in what entry-level work looks like: routine drafting, coding and research tasks are exactly what agents automate first. That raises the premium on verification, domain judgement and building with these tools, while internships may test supervised agent workflows rather than unaided output alone. Universities that only ban the tools risk leaving graduates fluent in neither method.",
+        "gen_z_mechanism": "ai_study_work",
+        "word_count_total": 229,
+        "citations": {
+          "what_happened": [
+            "cna_02:S1",
+            "axios_01:S2"
+          ],
+          "why_it_matters": [
+            "guardian_01:S3",
+            "cnbc_01:S1"
+          ],
+          "what_happens_next": [
+            "politico_eu_01:S2"
+          ],
+          "gen_z_implications": [
+            "cna_02:S4",
+            "guardian_01:S5"
+          ]
+        },
+        "uncertainties": [
+          "Sample chunks do not provide independently audited error rates."
+        ],
+        "source_outlets": [
+          "CNA",
+          "Axios",
+          "The Guardian",
+          "CNBC",
+          "POLITICO Europe"
+        ]
+      },
+      "facet_breakdown": {
+        "story_id": "mock_ai_agents_001",
+        "facets": [
+          {
+            "facet_id": "facet_1",
+            "stakeholder": "Regulators and policymakers",
+            "interest": "Clear accountability and consumer/worker protection without freezing useful deployment.",
+            "stance_summary": "Agent actions should be attributable to the deploying firm, with auditability as a condition of scale.",
+            "claims": [
+              {
+                "claim_id": "facet_1_claim_1",
+                "claim_text": "Regulators are considering treating an agent's actions as the deploying firm's responsibility.",
+                "claim_type": "fact",
+                "citations": [
+                  "politico_eu_01:S2"
+                ],
+                "confidence": "medium"
+              },
+              {
+                "claim_id": "facet_1_claim_2",
+                "claim_text": "Multi-step errors can propagate before a human notices, which creates an audit problem.",
+                "claim_type": "causal",
+                "citations": [
+                  "guardian_01:S3"
+                ],
+                "confidence": "high"
+              }
+            ],
+            "strongest_counterpoint": {
+              "counterpoint_text": "Vendors and investors argue deployment is already producing speed gains and that evaluation tooling is improving.",
+              "citations": [
+                "axios_01:S2",
+                "cnbc_01:S1"
+              ]
+            },
+            "source_outlets": [
+              "POLITICO Europe",
+              "The Guardian"
+            ]
+          },
+          {
+            "facet_id": "facet_2",
+            "stakeholder": "Students and entry-level workers",
+            "interest": "Access to first jobs, internships and skills that remain valuable as routine tasks automate.",
+            "stance_summary": "Agents threaten the traditional entry-level ladder unless hiring and training shift toward verification and judgement.",
+            "claims": [
+              {
+                "claim_id": "facet_2_claim_1",
+                "claim_text": "Worker representatives warn that automating routine tasks could shrink entry-level hiring.",
+                "claim_type": "prediction",
+                "citations": [
+                  "ndtv_01:S4"
+                ],
+                "confidence": "medium"
+              },
+              {
+                "claim_id": "facet_2_claim_2",
+                "claim_text": "Employers say internships will increasingly test supervised agent workflows and verification skills.",
+                "claim_type": "prediction",
+                "citations": [
+                  "cna_02:S4"
+                ],
+                "confidence": "medium"
+              },
+              {
+                "claim_id": "facet_2_claim_3",
+                "claim_text": "Universities are divided between banning agent tools and redesigning assessment around supervised use.",
+                "claim_type": "fact",
+                "citations": [
+                  "guardian_01:S5"
+                ],
+                "confidence": "high"
+              }
+            ],
+            "strongest_counterpoint": {
+              "counterpoint_text": "Firms deploying agents say human supervision remains part of the workflow, which could create oversight roles.",
+              "citations": [
+                "cna_02:S1"
+              ]
+            },
+            "source_outlets": [
+              "NDTV",
+              "CNA",
+              "The Guardian"
+            ]
+          },
+          {
+            "facet_id": "facet_3",
+            "stakeholder": "Firms and investors deploying agents",
+            "interest": "Productivity, speed and defensible enterprise sales with manageable liability.",
+            "stance_summary": "Supervised agents are commercially ready for bounded workflows, provided permissions and evaluations are strong.",
+            "claims": [
+              {
+                "claim_id": "facet_3_claim_1",
+                "claim_text": "Vendors market agents on speed gains in research, support and coding workflows.",
+                "claim_type": "fact",
+                "citations": [
+                  "axios_01:S2"
+                ],
+                "confidence": "medium"
+              },
+              {
+                "claim_id": "facet_3_claim_2",
+                "claim_text": "Investors value audit trails, permissions and evaluation tests alongside model quality.",
+                "claim_type": "value",
+                "citations": [
+                  "cnbc_01:S1"
+                ],
+                "confidence": "high"
+              },
+              {
+                "claim_id": "facet_3_claim_3",
+                "claim_text": "Current deployments keep a human supervising multi-step agent work across workplace apps.",
+                "claim_type": "fact",
+                "citations": [
+                  "cna_02:S1"
+                ],
+                "confidence": "high"
+              }
+            ],
+            "strongest_counterpoint": {
+              "counterpoint_text": "Technical experts argue evaluation benchmarks still lag behind real workplace deployment.",
+              "citations": [
+                "dw_01:S2"
+              ]
+            },
+            "source_outlets": [
+              "Axios",
+              "CNBC",
+              "CNA"
+            ]
+          }
+        ],
+        "points_of_agreement": [
+          {
+            "text": "Human supervision and auditability matter for multi-step agent workflows.",
+            "citations": [
+              "cna_02:S1",
+              "guardian_01:S3",
+              "cnbc_01:S1"
+            ]
+          }
+        ],
+        "points_of_disagreement": [
+          {
+            "text": "Whether current evaluation is sufficient for wider deployment, or still lags real workplace use.",
+            "citations": [
+              "cnbc_01:S1",
+              "dw_01:S2"
+            ]
+          },
+          {
+            "text": "Whether agents mainly create oversight roles or shrink entry-level hiring.",
+            "citations": [
+              "cna_02:S4",
+              "ndtv_01:S4"
+            ]
+          }
+        ],
+        "coverage_gaps": [
+          "Dropped facet_4 (Technical experts and civil-society auditors): only 1 claim(s) passed NLI verification (minimum 2)."
+        ]
+      },
+      "bias_metrics": {
+        "balance_status": "balanced",
+        "mean_bias_prior": null,
+        "stance_entropy_bits": 0.0,
+        "stance_entropy_normalized": 0.0,
+        "bin_counts": {
+          "left": 0,
+          "center": 0,
+          "right": 0
+        },
+        "polarized": false,
+        "low_diversity": true,
+        "disclaimer": null,
+        "devils_advocate_brief": null
+      },
+      "nli_verdicts": [
+        {
+          "claim_id": "facet_1_claim_1",
+          "citations": [
+            "politico_eu_01:S2"
+          ],
+          "entailment": 0.9,
+          "neutral": 0.045,
+          "contradiction": 0.055,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_1_claim_2",
+          "citations": [
+            "guardian_01:S3"
+          ],
+          "entailment": 0.74,
+          "neutral": 0.165,
+          "contradiction": 0.095,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_2_claim_1",
+          "citations": [
+            "ndtv_01:S4"
+          ],
+          "entailment": 0.94,
+          "neutral": 0.015,
+          "contradiction": 0.045,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_2_claim_2",
+          "citations": [
+            "cna_02:S4"
+          ],
+          "entailment": 0.94,
+          "neutral": 0.015,
+          "contradiction": 0.045,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_2_claim_3",
+          "citations": [
+            "guardian_01:S5"
+          ],
+          "entailment": 0.94,
+          "neutral": 0.015,
+          "contradiction": 0.045,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_3_claim_1",
+          "citations": [
+            "axios_01:S2"
+          ],
+          "entailment": 0.94,
+          "neutral": 0.015,
+          "contradiction": 0.045,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_3_claim_2",
+          "citations": [
+            "cnbc_01:S1"
+          ],
+          "entailment": 0.94,
+          "neutral": 0.015,
+          "contradiction": 0.045,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_3_claim_3",
+          "citations": [
+            "cna_02:S1"
+          ],
+          "entailment": 0.74,
+          "neutral": 0.165,
+          "contradiction": 0.095,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_4_claim_1",
+          "citations": [
+            "dw_01:S2"
+          ],
+          "entailment": 0.9036,
+          "neutral": 0.0423,
+          "contradiction": 0.0541,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_4_claim_2",
+          "citations": [
+            "guardian_01:S3",
+            "dw_01:S2"
+          ],
+          "entailment": 0.3143,
+          "neutral": 0.5357,
+          "contradiction": 0.15,
+          "attempt": 1,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_4_claim_2",
+          "citations": [
+            "guardian_01:S3",
+            "dw_01:S2"
+          ],
+          "entailment": 0.3143,
+          "neutral": 0.5357,
+          "contradiction": 0.15,
+          "attempt": 2,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        },
+        {
+          "claim_id": "facet_4_claim_2",
+          "citations": [
+            "guardian_01:S3",
+            "dw_01:S2"
+          ],
+          "entailment": 0.3143,
+          "neutral": 0.5357,
+          "contradiction": 0.15,
+          "attempt": 3,
+          "model": "cross-encoder/nli-deberta-v3-small"
+        }
+      ],
+      "rejected_nli_claims": [
+        {
+          "facet_id": "facet_4",
+          "claim_id": "facet_4_claim_2",
+          "claim_text": "Because errors can compound across steps, single-answer accuracy is an insufficient safety measure for agents.",
+          "citations": [
+            "guardian_01:S3",
+            "dw_01:S2"
+          ],
+          "reason": "nli_threshold_exhausted",
+          "final_verdict": {
+            "claim_id": "facet_4_claim_2",
+            "citations": [
+              "guardian_01:S3",
+              "dw_01:S2"
+            ],
+            "entailment": 0.3143,
+            "neutral": 0.5357,
+            "contradiction": 0.15,
+            "attempt": 3,
+            "model": "cross-encoder/nli-deberta-v3-small"
+          }
+        }
+      ],
+      "telemetry": {
+        "latency_ms": 0.98,
+        "json_compliant": true,
+        "mock_nli": true,
+        "dry_run": true
+      }
+    }
+  ],
+  "rejected_nli_claims": [
+    {
+      "facet_id": "facet_4",
+      "claim_id": "facet_4_claim_2",
+      "claim_text": "Because errors can compound across steps, single-answer accuracy is an insufficient safety measure for agents.",
+      "citations": [
+        "guardian_01:S3",
+        "dw_01:S2"
+      ],
+      "reason": "nli_threshold_exhausted",
+      "final_verdict": {
+        "claim_id": "facet_4_claim_2",
+        "citations": [
+          "guardian_01:S3",
+          "dw_01:S2"
+        ],
+        "entailment": 0.3143,
+        "neutral": 0.5357,
+        "contradiction": 0.15,
+        "attempt": 3,
+        "model": "cross-encoder/nli-deberta-v3-small"
+      }
+    }
+  ]
+}

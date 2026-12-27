@@ -1,0 +1,64 @@
+name: SPLTNEWS 6-Hour Ingestion Pipeline
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Install pipeline dependencies
+        run: |
+          python3 -m pip install --upgrade pip | tail -n 30
+          python3 -m pip install -r pipeline/requirements.txt | tail -n 30
+
+      - name: Run 4-Stage SPLTNEWS Pipeline (with graceful dry-run fallback)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "Notice: GEMINI_API_KEY secret is not configured. Running 4-stage pipeline in offline --dry-run mode."
+            python3 pipeline/ingest.py --parse-only | tail -n 30
+            python3 pipeline/score_stage1.py --dry-run | tail -n 30
+            python3 pipeline/generate_stage3.py --dry-run | tail -n 30
+            python3 pipeline/db_writer.py --dry-run | tail -n 30
+            exit 0
+          fi
+
+          echo "1/4 Running Stage 1 RSS & YouTube RSS ingestion..."
+          python3 pipeline/ingest.py | tail -n 30
+
+          echo "2/4 Running Stage 1 Significance Rubric scorer..."
+          python3 pipeline/score_stage1.py | tail -n 30
+
+          echo "3/4 Running Stage 2 Bias Calibration + Stage 3 Synthesis & DeBERTa-v3 NLI Gate..."
+          python3 pipeline/generate_stage3.py | tail -n 30
+
+          if [ -z "${SUPABASE_URL:-}" ] || { [ -z "${SUPABASE_SERVICE_KEY:-}" ] && [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; }; then
+            echo "Notice: SUPABASE_URL or SUPABASE_SERVICE_KEY secret is not configured. Running db_writer in --dry-run mode."
+            python3 pipeline/db_writer.py --dry-run | tail -n 30
+          else
+            echo "4/4 Upserting verified briefings, Facets, eval_logs, and dpo_pairs to Supabase..."
+            python3 pipeline/db_writer.py | tail -n 30
+          fi

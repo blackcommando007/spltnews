@@ -1,0 +1,570 @@
+{
+  "briefings": [
+    {
+      "body": {
+        "what_happened": "Several large software firms have begun rolling out AI agents that can break a goal into steps, use workplace apps, and draft or code under human supervision, according to the sample source chunks. The shift is from chatbots that answer one prompt to systems that carry out a workflow and report back for approval.",
+        "what_happens_next": "Watch whether employers publish error rates from real deployments, whether regulators treat agent actions as the deploying firm's responsibility, and whether universities redesign assessments around supervised tool use rather than prohibition alone.",
+        "why_it_matters": "The bottleneck is moving from generating text to verifying it. Firms gain speed on routine research, support and coding tasks, but errors can now propagate across several steps before a person notices. That makes audit trails, permissions and evaluation tests as commercially important as the underlying model."
+      },
+      "citations": {
+        "gen_z_implications": [
+          "cna_02:S4",
+          "guardian_01:S5"
+        ],
+        "what_happened": [
+          "cna_02:S1",
+          "axios_01:S2"
+        ],
+        "what_happens_next": [
+          "politico_eu_01:S2"
+        ],
+        "why_it_matters": [
+          "guardian_01:S3",
+          "cnbc_01:S1"
+        ]
+      },
+      "dek": "New agent tools can plan multi-step tasks, but employers still want a human checking the work.",
+      "domains": [
+        "AI",
+        "Technology",
+        "Business"
+      ],
+      "gen_z_implications": "For students, the shift matters less as a new app and more as a change in what entry-level work looks like: routine drafting, coding and research tasks are exactly what agents automate first. That raises the premium on verification, domain judgement and building with these tools, while internships may test supervised agent workflows rather than unaided output alone. Universities that only ban the tools risk leaving graduates fluent in neither method.",
+      "gen_z_mechanism": "ai_study_work",
+      "headline": "AI agents move from demos to supervised office work",
+      "include_gen_z_implications": true,
+      "is_mock": true,
+      "published_at": "2026-12-27T09:00:00+08:00",
+      "regions": [
+        "US",
+        "SG",
+        "EU"
+      ],
+      "significance_score": 8,
+      "source_outlets": [
+        "CNA",
+        "Axios",
+        "The Guardian",
+        "CNBC",
+        "POLITICO Europe"
+      ],
+      "story_id": "mock_ai_agents_001",
+      "uncertainties": [
+        "Sample chunks do not provide independently audited error rates."
+      ],
+      "word_count_total": 229
+    },
+    {
+      "body": {
+        "what_happened": "In this sample scenario, Singapore's central bank left its exchange-rate policy band unchanged, judging that imported inflation had eased while domestic services prices remained firm. Unlike most central banks, Singapore manages monetary policy mainly through the Singapore dollar's trade-weighted exchange rate, known as the S$NEER, rather than a headline interest rate.",
+        "what_happens_next": "The next test is whether services inflation and wage growth cool enough to allow an easing bias, or whether a fresh commodity or currency shock forces a tighter stance. Budget measures on household costs would then matter as much as monetary policy.",
+        "why_it_matters": "A steady, relatively firm Singapore dollar helps contain imported food and energy costs, but it can squeeze exporters and tourism-facing firms if regional currencies weaken. Markets therefore read the decision as a signal about growth risks in China and the path of US rates as much as about Singapore itself."
+      },
+      "citations": {
+        "what_happened": [
+          "cna_03:S1",
+          "bt_sg_01:S2"
+        ],
+        "what_happens_next": [
+          "cna_03:S5"
+        ],
+        "why_it_matters": [
+          "scmp_01:S3",
+          "cnbc_02:S1"
+        ],
+        "gen_z_implications": [
+          "cna_03:S1",
+          "bt_sg_01:S2"
+        ]
+      },
+      "dek": "The central bank kept its currency stance unchanged, balancing softer imported inflation against sticky services prices.",
+      "domains": [
+        "Macroeconomics",
+        "Markets",
+        "Business"
+      ],
+      "gen_z_implications": "For students and new graduates, the practical channel is prices and jobs rather than the policy band itself. A firm currency can soften imported food and travel costs, while high borrowing costs elsewhere still affect rents, internship hiring and starting salaries. If easing eventually comes because growth weakens, cheaper money would arrive alongside a tougher first-job market, so the headline rate is only half the story.",
+      "gen_z_mechanism": "macro_prices_rates",
+      "headline": "Singapore holds policy steady as inflation cools unevenly",
+      "include_gen_z_implications": true,
+      "is_mock": true,
+      "published_at": "2026-12-27T10:30:00+08:00",
+      "regions": [
+        "SG",
+        "CN",
+        "US"
+      ],
+      "significance_score": 8,
+      "source_outlets": [
+        "CNA",
+        "The Business Times (Singapore)",
+        "South China Morning Post",
+        "CNBC"
+      ],
+      "story_id": "mock_sg_macro_001",
+      "uncertainties": [
+        "Sample scenario; figures intentionally omitted rather than invented."
+      ],
+      "word_count_total": 233
+    },
+    {
+      "body": {
+        "what_happened": "Northbridge United have completed the signing of a fictional 21-year-old winger on a four-year contract in this sample transfer story. The selling club will receive an initial fee plus performance-related add-ons and retains a sell-on clause if the player moves again.",
+        "what_happens_next": "The player is expected to join pre-season training next week. Whether he starts immediately will depend on the incumbent winger's fitness and on how quickly he adapts to the league's defensive demands.",
+        "why_it_matters": "The deal fits Northbridge's model of buying young wide forwards before their peak value and developing them in a high-pressing system. For the selling club, the sell-on clause keeps some upside while funding replacements now."
+      },
+      "citations": {
+        "gen_z_implications": [],
+        "what_happened": [
+          "bbc_01:S1",
+          "sky_01:S2"
+        ],
+        "what_happens_next": [
+          "bbc_01:S4"
+        ],
+        "why_it_matters": [
+          "guardian_02:S2"
+        ]
+      },
+      "dek": "The 21-year-old joins after a breakthrough season, with the selling club retaining a sell-on clause.",
+      "domains": [
+        "Sports",
+        "Football"
+      ],
+      "gen_z_implications": null,
+      "gen_z_mechanism": null,
+      "headline": "Northbridge United sign fictional winger on four-year deal",
+      "include_gen_z_implications": false,
+      "is_mock": true,
+      "published_at": "2026-12-27T12:00:00+08:00",
+      "regions": [
+        "UK",
+        "EU"
+      ],
+      "significance_score": 7,
+      "source_outlets": [
+        "BBC News",
+        "Sky News",
+        "The Guardian"
+      ],
+      "story_id": "mock_sports_transfer_001",
+      "uncertainties": [
+        "Fictional clubs and player; fee structure is illustrative."
+      ],
+      "word_count_total": 131
+    }
+  ],
+  "facet_breakdown": {
+    "coverage_gaps": [],
+    "facets": [
+      {
+        "claims": [
+          {
+            "citations": [
+              "politico_eu_01:S2"
+            ],
+            "claim_id": "facet_1_claim_1",
+            "claim_text": "Regulators are considering treating an agent's actions as the deploying firm's responsibility.",
+            "claim_type": "fact",
+            "confidence": "medium"
+          },
+          {
+            "citations": [
+              "guardian_01:S3"
+            ],
+            "claim_id": "facet_1_claim_2",
+            "claim_text": "Multi-step errors can propagate before a human notices, which creates an audit problem.",
+            "claim_type": "causal",
+            "confidence": "high"
+          }
+        ],
+        "facet_id": "facet_1",
+        "interest": "Clear accountability and consumer/worker protection without freezing useful deployment.",
+        "source_outlets": [
+          "POLITICO Europe",
+          "The Guardian"
+        ],
+        "stakeholder": "Regulators and policymakers",
+        "stance_summary": "Agent actions should be attributable to the deploying firm, with auditability as a condition of scale.",
+        "strongest_counterpoint": {
+          "citations": [
+            "axios_01:S2",
+            "cnbc_01:S1"
+          ],
+          "counterpoint_text": "Vendors and investors argue deployment is already producing speed gains and that evaluation tooling is improving."
+        }
+      },
+      {
+        "claims": [
+          {
+            "citations": [
+              "ndtv_01:S4"
+            ],
+            "claim_id": "facet_2_claim_1",
+            "claim_text": "Worker representatives warn that automating routine tasks could shrink entry-level hiring.",
+            "claim_type": "prediction",
+            "confidence": "medium"
+          },
+          {
+            "citations": [
+              "cna_02:S4"
+            ],
+            "claim_id": "facet_2_claim_2",
+            "claim_text": "Employers say internships will increasingly test supervised agent workflows and verification skills.",
+            "claim_type": "prediction",
+            "confidence": "medium"
+          },
+          {
+            "citations": [
+              "guardian_01:S5"
+            ],
+            "claim_id": "facet_2_claim_3",
+            "claim_text": "Universities are divided between banning agent tools and redesigning assessment around supervised use.",
+            "claim_type": "fact",
+            "confidence": "high"
+          }
+        ],
+        "facet_id": "facet_2",
+        "interest": "Access to first jobs, internships and skills that remain valuable as routine tasks automate.",
+        "source_outlets": [
+          "NDTV",
+          "CNA",
+          "The Guardian"
+        ],
+        "stakeholder": "Students and entry-level workers",
+        "stance_summary": "Agents threaten the traditional entry-level ladder unless hiring and training shift toward verification and judgement.",
+        "strongest_counterpoint": {
+          "citations": [
+            "cna_02:S1"
+          ],
+          "counterpoint_text": "Firms deploying agents say human supervision remains part of the workflow, which could create oversight roles."
+        }
+      },
+      {
+        "claims": [
+          {
+            "citations": [
+              "axios_01:S2"
+            ],
+            "claim_id": "facet_3_claim_1",
+            "claim_text": "Vendors market agents on speed gains in research, support and coding workflows.",
+            "claim_type": "fact",
+            "confidence": "medium"
+          },
+          {
+            "citations": [
+              "cnbc_01:S1"
+            ],
+            "claim_id": "facet_3_claim_2",
+            "claim_text": "Investors value audit trails, permissions and evaluation tests alongside model quality.",
+            "claim_type": "value",
+            "confidence": "high"
+          },
+          {
+            "citations": [
+              "cna_02:S1"
+            ],
+            "claim_id": "facet_3_claim_3",
+            "claim_text": "Current deployments keep a human supervising multi-step agent work across workplace apps.",
+            "claim_type": "fact",
+            "confidence": "high"
+          }
+        ],
+        "facet_id": "facet_3",
+        "interest": "Productivity, speed and defensible enterprise sales with manageable liability.",
+        "source_outlets": [
+          "Axios",
+          "CNBC",
+          "CNA"
+        ],
+        "stakeholder": "Firms and investors deploying agents",
+        "stance_summary": "Supervised agents are commercially ready for bounded workflows, provided permissions and evaluations are strong.",
+        "strongest_counterpoint": {
+          "citations": [
+            "dw_01:S2"
+          ],
+          "counterpoint_text": "Technical experts argue evaluation benchmarks still lag behind real workplace deployment."
+        }
+      },
+      {
+        "claims": [
+          {
+            "citations": [
+              "dw_01:S2"
+            ],
+            "claim_id": "facet_4_claim_1",
+            "claim_text": "Evaluation benchmarks still lag behind real workplace deployment, according to technical experts.",
+            "claim_type": "fact",
+            "confidence": "medium"
+          },
+          {
+            "citations": [
+              "guardian_01:S3",
+              "dw_01:S2"
+            ],
+            "claim_id": "facet_4_claim_2",
+            "claim_text": "Because errors can compound across steps, single-answer accuracy is an insufficient safety measure for agents.",
+            "claim_type": "causal",
+            "confidence": "medium"
+          }
+        ],
+        "facet_id": "facet_4",
+        "interest": "Reliable evaluation, transparency and contestability when automated systems act.",
+        "source_outlets": [
+          "Deutsche Welle",
+          "The Guardian"
+        ],
+        "stakeholder": "Technical experts and civil-society auditors",
+        "stance_summary": "Benchmarks and audits are not yet strong enough to trust unsupervised scale-up, even if demos look impressive.",
+        "strongest_counterpoint": {
+          "citations": [
+            "cnbc_01:S1"
+          ],
+          "counterpoint_text": "Investors are already funding audit trails, permissions and evaluation tests as part of the product."
+        }
+      }
+    ],
+    "is_mock": true,
+    "points_of_agreement": [
+      {
+        "citations": [
+          "cna_02:S1",
+          "guardian_01:S3",
+          "cnbc_01:S1"
+        ],
+        "text": "Human supervision and auditability matter for multi-step agent workflows."
+      }
+    ],
+    "points_of_disagreement": [
+      {
+        "citations": [
+          "cnbc_01:S1",
+          "dw_01:S2"
+        ],
+        "text": "Whether current evaluation is sufficient for wider deployment, or still lags real workplace use."
+      },
+      {
+        "citations": [
+          "cna_02:S4",
+          "ndtv_01:S4"
+        ],
+        "text": "Whether agents mainly create oversight roles or shrink entry-level hiring."
+      }
+    ],
+    "question": "Who gains, who bears the risk, and who should be accountable when AI agents do supervised office work?",
+    "source_chunks": [
+      {
+        "chunk_id": "cna_02:S1",
+        "outlet": "CNA",
+        "text": "Sample chunk: firms are deploying agents that plan multi-step tasks across workplace apps under human supervision."
+      },
+      {
+        "chunk_id": "cna_02:S4",
+        "outlet": "CNA",
+        "text": "Sample chunk: employers say internships will increasingly test supervised agent workflows and verification skills."
+      },
+      {
+        "chunk_id": "axios_01:S2",
+        "outlet": "Axios",
+        "text": "Sample chunk: vendors market agents on speed gains in research, support and coding workflows."
+      },
+      {
+        "chunk_id": "guardian_01:S3",
+        "outlet": "The Guardian",
+        "text": "Sample chunk: errors can propagate across agent steps before a person notices, raising audit concerns."
+      },
+      {
+        "chunk_id": "guardian_01:S5",
+        "outlet": "The Guardian",
+        "text": "Sample chunk: universities are divided between banning agent tools and redesigning assessment around supervised use."
+      },
+      {
+        "chunk_id": "cnbc_01:S1",
+        "outlet": "CNBC",
+        "text": "Sample chunk: investors value audit trails, permissions and evaluation tests alongside model quality."
+      },
+      {
+        "chunk_id": "politico_eu_01:S2",
+        "outlet": "POLITICO Europe",
+        "text": "Sample chunk: regulators are considering whether agent actions should be treated as the deploying firm's responsibility."
+      },
+      {
+        "chunk_id": "ndtv_01:S4",
+        "outlet": "NDTV",
+        "text": "Sample chunk: worker representatives warn that automating routine tasks could shrink entry-level hiring."
+      },
+      {
+        "chunk_id": "dw_01:S2",
+        "outlet": "Deutsche Welle",
+        "text": "Sample chunk: technical experts argue evaluation benchmarks still lag behind real workplace deployment."
+      }
+    ],
+    "story_id": "mock_ai_agents_001"
+  },
+  "meta": {
+    "audience": "Gen Z and university students aged 18-25, Singapore and global",
+    "bias_scale": "-1.0 Left, 0.0 Center, +1.0 Right (prior only)",
+    "generated_for": "data/seed_mock_data.json",
+    "is_mock": true,
+    "notice": "Seed data for UI and pipeline development only. Briefings are illustrative composites, not reports of real events; do not publish as news.",
+    "project": "SPLTNEWS (Project Prism)"
+  },
+  "briefing_clusters_puzzles": [
+    {
+      "date": "2026-12-27",
+      "groups": [
+        {
+          "category": "AI building blocks",
+          "tier": "Tier 1",
+          "explanation": "Core concepts in how large language models process and generate text.",
+          "context_label": "AI agents move from demos to supervised office work",
+          "context_href": "/facets/mock_ai_agents_001",
+          "items": [
+            "TOKEN",
+            "EMBEDDING",
+            "INFERENCE",
+            "TRANSFORMER"
+          ]
+        },
+        {
+          "category": "Inside a semiconductor fab",
+          "tier": "Tier 2",
+          "explanation": "Chips are patterned by lithography on wafers in cleanrooms; yield is the share that work.",
+          "context_label": "Explore AI & Tech briefings",
+          "context_href": "/",
+          "items": [
+            "WAFER",
+            "LITHOGRAPHY",
+            "CLEANROOM",
+            "YIELD"
+          ]
+        },
+        {
+          "category": "Singapore policy abbreviations",
+          "tier": "Tier 3",
+          "explanation": "Monetary Authority of Singapore, its exchange-rate band, Central Provident Fund, and Goods and Services Tax.",
+          "context_label": "Singapore holds policy steady as inflation cools unevenly",
+          "context_href": "/facets/mock_sg_macro_001",
+          "items": [
+            "MAS",
+            "S$NEER",
+            "CPF",
+            "GST"
+          ]
+        },
+        {
+          "category": "Can follow 'trade'",
+          "tier": "Tier 4",
+          "explanation": "Trade war, trade deal, trade deficit and trade embargo.",
+          "context_label": "Read global macro briefings",
+          "context_href": "/",
+          "items": [
+            "WAR",
+            "DEAL",
+            "DEFICIT",
+            "EMBARGO"
+          ]
+        }
+      ],
+      "is_mock": true,
+      "puzzle_id": "mock_clusters_001",
+      "tiles": [
+        "WAFER",
+        "TOKEN",
+        "MAS",
+        "DEFICIT",
+        "EMBEDDING",
+        "CLEANROOM",
+        "GST",
+        "WAR",
+        "INFERENCE",
+        "CPF",
+        "YIELD",
+        "DEAL",
+        "TRANSFORMER",
+        "S$NEER",
+        "LITHOGRAPHY",
+        "EMBARGO"
+      ],
+      "title": "Chips, models and the Singapore dollar"
+    },
+    {
+      "date": "2026-12-28",
+      "groups": [
+        {
+          "category": "Football positions",
+          "tier": "Tier 1",
+          "explanation": "Four roles in a football team, from attack to goal.",
+          "context_label": "Northbridge United sign fictional winger on four-year deal",
+          "context_href": "/facets/mock_sports_transfer_001",
+          "items": [
+            "STRIKER",
+            "WINGER",
+            "FULLBACK",
+            "GOALKEEPER"
+          ]
+        },
+        {
+          "category": "Tennis Grand Slam tournaments",
+          "tier": "Tier 2",
+          "explanation": "The four majors that make up the calendar Grand Slam.",
+          "context_label": "Browse Sports briefings",
+          "context_href": "/",
+          "items": [
+            "WIMBLEDON",
+            "ROLAND GARROS",
+            "US OPEN",
+            "AUSTRALIAN OPEN"
+          ]
+        },
+        {
+          "category": "Ways a cricket batter is out",
+          "tier": "Tier 3",
+          "explanation": "Four dismissal methods; LBW is leg before wicket.",
+          "context_label": "Browse Sports briefings",
+          "context_href": "/",
+          "items": [
+            "BOWLED",
+            "CAUGHT",
+            "LBW",
+            "RUN OUT"
+          ]
+        },
+        {
+          "category": "Formula 1 race terms",
+          "tier": "Tier 4",
+          "explanation": "Drag Reduction System, tyre-change stop, first grid slot, and the car that neutralises a race.",
+          "context_label": "Browse Sports briefings",
+          "context_href": "/",
+          "items": [
+            "DRS",
+            "PIT STOP",
+            "POLE POSITION",
+            "SAFETY CAR"
+          ]
+        }
+      ],
+      "is_mock": true,
+      "puzzle_id": "mock_clusters_002",
+      "tiles": [
+        "LBW",
+        "WINGER",
+        "DRS",
+        "WIMBLEDON",
+        "GOALKEEPER",
+        "BOWLED",
+        "US OPEN",
+        "PIT STOP",
+        "STRIKER",
+        "ROLAND GARROS",
+        "RUN OUT",
+        "SAFETY CAR",
+        "FULLBACK",
+        "CAUGHT",
+        "AUSTRALIAN OPEN",
+        "POLE POSITION"
+      ],
+      "title": "Matchday across four sports"
+    }
+  ]
+}

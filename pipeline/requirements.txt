@@ -1,0 +1,9 @@
+feedparser
+trafilatura
+pydantic
+sentence-transformers
+torch
+transformers
+supabase
+google-genai
+pytest

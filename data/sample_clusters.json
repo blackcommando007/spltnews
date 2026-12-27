@@ -1,0 +1,427 @@
+{
+  "generated_at": "2026-12-27T13:34:26.126396+00:00",
+  "dry_run": true,
+  "parse_only": true,
+  "min_word_count_open_rss": 250,
+  "registry_summary": {
+    "total_sources": 38,
+    "enabled_sources": 23,
+    "skipped_todo_verify": 15,
+    "skipped_ids": [
+      "today",
+      "the_straits_times",
+      "the_business_times_singapore",
+      "focus_taiwan_cna_english",
+      "taipei_times",
+      "taiwan_news",
+      "digitimes_asia",
+      "yonhap_news_agency_english",
+      "the_korea_herald",
+      "korea_joongang_daily",
+      "arirang_news",
+      "xinhua_english",
+      "cgtn",
+      "sixth_tone",
+      "the_economic_times"
+    ]
+  },
+  "ingest_stats": {
+    "fetched": 0,
+    "duplicates_dropped": 0,
+    "stubs_dropped": 0,
+    "kept": 0
+  },
+  "errors": [],
+  "candidate_clusters": [],
+  "enabled_registry_preview": [
+    {
+      "id": "euronews",
+      "outlet": "Euronews",
+      "region": "EU",
+      "feed_url": "https://www.euronews.com/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "deutsche_welle_dw_english",
+      "outlet": "Deutsche Welle (DW) English",
+      "region": "EU",
+      "feed_url": "https://rss.dw.com/rdf/rss-en-all",
+      "feed_type": "rss",
+      "bias_prior": -0.2,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Technology",
+        "Sports (Football)"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "france_24_english",
+      "outlet": "FRANCE 24 English",
+      "region": "EU",
+      "feed_url": "https://www.france24.com/en/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "politico_europe",
+      "outlet": "POLITICO Europe",
+      "region": "EU",
+      "feed_url": "https://www.politico.eu/feed/",
+      "feed_type": "rss",
+      "bias_prior": -0.05,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Technology",
+        "AI"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "bbc_news_world",
+      "outlet": "BBC News \u2014 World",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Technology",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_guardian_world",
+      "outlet": "The Guardian \u2014 World",
+      "region": "UK",
+      "feed_url": "https://www.theguardian.com/world/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.55,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "AI",
+        "Technology",
+        "Sports (Football",
+        "Cricket",
+        "Tennis)"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "sky_news_world",
+      "outlet": "Sky News \u2014 World",
+      "region": "UK",
+      "feed_url": "https://feeds.skynews.com/feeds/rss/world.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.05,
+      "domains": [
+        "Geopolitics",
+        "Business",
+        "Markets",
+        "Sports (Football",
+        "F1)"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_independent_world",
+      "outlet": "The Independent \u2014 World",
+      "region": "UK",
+      "feed_url": "https://www.independent.co.uk/news/world/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Geopolitics",
+        "Business",
+        "Technology",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "cna_channel_newsasia",
+      "outlet": "CNA (Channel NewsAsia)",
+      "region": "SG",
+      "feed_url": "https://www.channelnewsasia.com/rss/latest_cna_frontpage_rss.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "AI",
+        "Technology",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "south_china_morning_post",
+      "outlet": "South China Morning Post",
+      "region": "CN",
+      "feed_url": "https://www.scmp.com/rss/91/feed",
+      "feed_type": "rss",
+      "bias_prior": -0.05,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "AI",
+        "Semiconductors/Chips"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_hindu",
+      "outlet": "The Hindu",
+      "region": "IN",
+      "feed_url": "https://www.thehindu.com/feeder/default.rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology",
+        "Sports (Cricket",
+        "Tennis)"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_indian_express",
+      "outlet": "The Indian Express",
+      "region": "IN",
+      "feed_url": "https://indianexpress.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "AI",
+        "Sports (Cricket",
+        "Football)"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "ndtv",
+      "outlet": "NDTV",
+      "region": "IN",
+      "feed_url": "https://feeds.feedburner.com/ndtvnews-top-stories",
+      "feed_type": "rss",
+      "bias_prior": -0.2,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Markets",
+        "Technology",
+        "Sports (Cricket)"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "mint_livemint",
+      "outlet": "Mint (Livemint)",
+      "region": "IN",
+      "feed_url": "https://www.livemint.com/rss/news",
+      "feed_type": "rss",
+      "bias_prior": 0.25,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "AI",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "npr",
+      "outlet": "NPR",
+      "region": "US",
+      "feed_url": "https://feeds.npr.org/1001/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.45,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "AI",
+        "Technology",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "fox_news",
+      "outlet": "Fox News",
+      "region": "US",
+      "feed_url": "https://moxie.foxnews.com/google-publisher/latest.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.65,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "cnbc",
+      "outlet": "CNBC",
+      "region": "US",
+      "feed_url": "https://www.cnbc.com/id/100003114/device/rss/rss.html",
+      "feed_type": "rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "AI",
+        "Semiconductors/Chips"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "axios",
+      "outlet": "Axios",
+      "region": "US",
+      "feed_url": "https://api.axios.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": -0.25,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "AI",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "financial_times",
+      "outlet": "Financial Times",
+      "region": "UK",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCoUxsWakJucWg46KW5RsvPw",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Geopolitics",
+        "AI"
+      ],
+      "paywalled": true,
+      "enabled": true
+    },
+    {
+      "id": "the_wall_street_journal",
+      "outlet": "The Wall Street Journal",
+      "region": "US",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCK7tptUDHh-RYDsdxO1-5QQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.45,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Technology"
+      ],
+      "paywalled": true,
+      "enabled": true
+    },
+    {
+      "id": "bloomberg",
+      "outlet": "Bloomberg",
+      "region": "US",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCIALMKvObZNtJ6AmdCLP7Lg",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.1,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "AI",
+        "Semiconductors/Chips"
+      ],
+      "paywalled": true,
+      "enabled": true
+    },
+    {
+      "id": "the_economist",
+      "outlet": "The Economist",
+      "region": "UK",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC0p5jTq6Xx_DosDFxVXnWaQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.2,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "AI",
+        "Technology"
+      ],
+      "paywalled": true,
+      "enabled": true
+    },
+    {
+      "id": "nikkei_asia",
+      "outlet": "Nikkei Asia",
+      "region": "CN",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCg5HQ8yI3f43ogvFJyVMfhQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Semiconductors/Chips",
+        "Technology"
+      ],
+      "paywalled": true,
+      "enabled": true
+    }
+  ]
+}

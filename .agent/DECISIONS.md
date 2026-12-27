@@ -1,0 +1,72 @@
+# Architectural Decisions Log (`DECISIONS.md`)
+
+## ADR-001: Next.js Frontend Placed in `web/` Subdirectory
+- **Date:** 2026-12-27
+- **Decision:** Scaffold the Next.js (App Router + TypeScript + Tailwind CSS + ESLint) frontend in `web/` rather than the repository root.
+- **Rationale:** Keeps the polyglot monorepo clean (`web/` for Next.js/Vercel, `pipeline/` for Python 3.11, `lib/` for shared model routing, `supabase/` for SQL migrations, `data/` for seed JSON). In Vercel, set the project **Root Directory** to `web`.
+- **Consequences:** All frontend npm scripts run via `npm --prefix web <script>` or from `web/`. Nested `web/.git` created by `create-next-app` was removed so the root repository owns version control.
+
+## ADR-002: Centralized LLM Router in `lib/model_router.py`
+- **Date:** 2026-12-27
+- **Decision:** Route all Google AI Studio (`google-genai`) calls through `lib/model_router.py`, defaulting to `gemini-2.5-flash-lite` (overridable via `GEMINI_MODEL` env var) and reading `GEMINI_API_KEY` strictly from the environment.
+- **Rationale:** Enforces zero hardcoded model strings or API keys in business logic and makes model swaps / FYP ablations trivial.
+
+## ADR-003: Supabase PostgreSQL Schema & GIN Indexing
+- **Date:** 2026-12-27
+- **Decision:** Define `articles`, `facets`, `eval_logs`, and `dpo_pairs` in `supabase/migrations/001_init.sql` (mirrored in `.agent/context/schema.md`) with `GIN` indexes on `tags` (`TEXT[]`) and `CHECK` constraints on the 8 regions, 8 domains, and `[-1.0, +1.0]` bias priors.
+- **Rationale:** Supports fast tag array containment queries (`@>`, `&&`), enforces region/domain/bias invariants at the DB layer, and supports full FYP evaluation + DPO pair logging.
+
+## ADR-004: Client-Side Visualization Dependencies
+- **Date:** 2026-12-27
+- **Decision:** Installed `chart.js` and `react-chartjs-2` in `web/` for client-side game streak/stats visualizations backed by `localStorage` ($0 backend state).
+- **Rationale:** Meets the $0-cost constraint with no mandatory auth or paid backend state.
+
+## ADR-005: Mock Vertical Slice & Vercel Fast Origin Transfer Guards
+- **Date:** 2026-12-27
+- **Decision:** Wired `data/seed_mock_data.json` directly into `/`, `/facets/[story_id]`, and `/games/connections` via `web/src/lib/seed.ts`. Every page exports `revalidate = 21600` (6h ISR matching the cron schedule) and every `<Link>` sets `prefetch={false}`. No `force-dynamic` or `select('*')`.
+- **Rationale:** Keeps Vercel Fast Origin Transfer minimal while supporting clean static/ISR rendering for Phase 2 UI development.
+
+## ADR-006: Plain-Link Attribution & Paywall Rules
+- **Date:** 2026-12-27
+- **Decision:** Source outlets render strictly as plain `<a href="...">` links (no `<iframe>` embeds). `pipeline/ingest.py` uses `trafilatura` strictly on open RSS (`paywalled=False`), keeps YouTube RSS (`paywalled=True`) to title/description/video URL only, and automatically sets `enabled=False` for every `TODO_VERIFY_*` URL.
+- **Rationale:** Complies with Singapore Copyright Act 2021 and `AGENTS.md` non-negotiables.
+
+## ADR-007: News Connections Client-Side State
+- **Date:** 2026-12-27
+- **Decision:** Stored News Connections streaks, wins, and per-puzzle guess history in `localStorage` under `spltnews_connections_v1` with a Chart.js mistakes-distribution bar chart and emoji-grid share button.
+- **Rationale:** Zero backend cost and no mandatory authentication.
+
+## ADR-008: Strict Pydantic v2 Contracts, Word Count Enforcement & NLI Attempt Cap
+- **Date:** 2026-12-27
+- **Decision:** Placed strict Pydantic v2 models (`extra="forbid"`) in `pipeline/models.py`. `Briefing.word_count_total` is strictly enforced against the recomputed `str.split()` word count of `headline + dek + body + gen_z_implications` (`< 500` words; seed values calibrated to `229`, `233`, `131`). Set `NLI_MAX_ATTEMPTS = 3` (`1` initial attempt + up to `2` retries; exhausted claims are dropped, never published with a warning).
+- **Rationale:** Prevents silent LLM schema drift, miscounted word budgets, filler Gen Z blocks when omitted, and unverified claim leakage past `cross-encoder/nli-deberta-v3-small`.
+
+## ADR-009: Stage 2 Bias Calibration & 4-Step Fallback Ladder
+- **Date:** 2026-12-27
+- **Decision:** Implemented Stage 2 bias calibration in `pipeline/bias_calibration.py` per `.agent/context/bias_calibration_spec.md`: strict mean-bias trigger (`< -0.35` or `> +0.35` over event articles only; `context_only` background articles excluded), Stance Shannon Entropy across Left (`< -0.25`), Center (`[-0.25, +0.25]`), and Right (`> +0.25`) bins, and the 4-step fallback ladder (broaden query/wires -> 7–30d tagged background -> explicit skew disclaimer -> Stage 4 Devil's Advocate uncited trade-off questions).
+- **Rationale:** Guarantees we never fake balance with irrelevant or old background articles while giving readers transparent skew disclosure and diversity diagnostics (`polarized`, `low_diversity`).
+
+## ADR-010: Lazy-Loaded Local NLI Gate & Deterministic Mock Fallback
+- **Date:** 2026-12-27
+- **Decision:** Wrapped `cross-encoder/nli-deberta-v3-small` in `pipeline/nli_gate.py` with lazy loading via `sentence-transformers` (`CrossEncoder`) only when `mock_mode=False`. Enforces `entailment >= 0.70` and `contradiction <= 0.30` with `NLI_MAX_ATTEMPTS = 3`. Provided deterministic `mock_mode=True` (`--mock-nli`) with injectable `mock_scorer` for offline tests/dry-runs, plus a hard `context_only` rejection check (citations exclusively in `context_only_chunk_ids` always fail).
+- **Rationale:** Keeps CI, local dev, and unit tests fast and offline-safe without downloading heavy transformer weights while preserving identical verification semantics.
+
+## ADR-011: Stage 3 Drop/Coverage-Gap Rules & Passive Day-1 Telemetry
+- **Date:** 2026-12-27
+- **Decision:** In `pipeline/generate_stage3.py`, claims failing `NLI_MAX_ATTEMPTS = 3` are dropped and logged in `rejected_nli_claims` (never published with a warning). If a Facet drops below 2 verified claims, that Facet is dropped and a `coverage_gaps` entry is appended before re-validating `FacetBreakdown`. `pipeline/db_writer.py` persists briefings (`articles`), Facet matrices (`facets`), Day-1 eval telemetry (`eval_logs`: latency, JSON compliance, `mean_bias_prior`, `stance_entropy_bits`, `stance_entropy_normalized`, `balance_status`), and rejected NLI claims (`dpo_pairs`), with `--dry-run` fallback when Supabase credentials are unset.
+- **Rationale:** Enforces strict epistemic integrity and passively captures DPO/ablation data from Day 1 for the NTU FYP.
+
+## ADR-012: Vercel 100 GB FDT vs 10 GB FOT Hardening & Supabase 500 MB Guardrails
+- **Date:** 2026-12-27
+- **Decision:** Audited all routes and components under `web/src/` (zero `force-dynamic`, `noStore()`, `cookies()`, `headers()`, `setInterval`, or `select('*')`). Added `Cache-Control: public, s-maxage=21600, stale-while-revalidate=86400` headers in `web/next.config.ts` alongside `export const revalidate = 21600` on every page and `prefetch={false}` on every `<Link>`. Created `web/src/lib/supabase.ts` with explicit column lists (`ARTICLE_FEED_COLUMNS`, `FACET_DETAIL_COLUMNS`) and added `_assert_lean_payload()` in `pipeline/db_writer.py` to reject raw HTML or base64 image payloads.
+- **Rationale:** Ensures 500+ MAU traffic is served from Vercel's 100 GB Fast Data Transfer CDN rather than the 10 GB Fast Origin Transfer cap and keeps Supabase well under the 500 MB free-tier database limit.
+
+## ADR-013: Original Game Rebrand — Briefing Clusters
+- **Date:** 2026-12-27
+- **Decision:** Rebranded `News Connections` to **Briefing Clusters** (`/games/clusters`, `ClustersGame.tsx`, `localStorage` key `spltnews_clusters_v1`, seed key `briefing_clusters_puzzles`). Replaced NYT colors with **Green (Tier 1) → Yellow (Tier 2) → Orange (Tier 3) → Red (Tier 4)** (`🟩 🟨 🟧 🟥`), replaced `"One away!"` with `"Very close — 3 of 4 match!"`, and added a `"Context"` feed/Facet link inside each solved group card.
+- **Rationale:** Avoids NYT Connections branding and trade dress while tying the game directly back to SPLTNEWS briefings and Facets.
+
+## ADR-014: 6-Hour GitHub Actions Cron & Supabase-with-Seed-Fallback Strategy
+- **Date:** 2026-12-27
+- **Decision:** Wired `.github/workflows/ingest.yml` (`0 */6 * * *` + `workflow_dispatch`, Python 3.11) to run `ingest.py` -> `score_stage1.py` -> `generate_stage3.py` -> `db_writer.py` sequentially, reading `GEMINI_API_KEY`, `SUPABASE_URL`, and `SUPABASE_SERVICE_KEY` (with fallback to `SUPABASE_SERVICE_ROLE_KEY`) from GitHub Secrets and automatically falling back to offline `--dry-run` checks when secrets are not yet configured. Updated `web/src/lib/supabase.ts`, `web/src/app/page.tsx`, and `web/src/app/facets/[story_id]/page.tsx` to query Supabase PostgREST via native Next.js `fetch` (`next: { revalidate: 21600 }`) using strictly explicit column projections (`ARTICLE_FEED_COLUMNS`, `FACET_DETAIL_COLUMNS`), automatically falling back to `data/seed_mock_data.json` when `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are unset or when the table is empty on Day 0. Linked `facets.article_id` to upserted `articles.id` in `pipeline/db_writer.py`.
+- **Rationale:** Enables zero-downtime deployment to Vercel and GitHub before secrets or initial cron runs exist, adds zero extra npm bundle dependencies, and keeps every server fetch inside Next.js's 6-hour ISR Data Cache for Vercel's 100 GB Fast Data Transfer CDN.
