@@ -34,7 +34,6 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${GEMINI_API_KEY:-}" ]; then
@@ -55,7 +54,7 @@ jobs:
           echo "3/4 Running Stage 2 Bias Calibration + Stage 3 Synthesis & DeBERTa-v3 NLI Gate..."
           python3 pipeline/generate_stage3.py | tail -n 30
 
-          if [ -z "${SUPABASE_URL:-}" ] || { [ -z "${SUPABASE_SERVICE_KEY:-}" ] && [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; }; then
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SERVICE_KEY:-}" ]; then
             echo "Notice: SUPABASE_URL or SUPABASE_SERVICE_KEY secret is not configured. Running db_writer in --dry-run mode."
             python3 pipeline/db_writer.py --dry-run | tail -n 30
           else
