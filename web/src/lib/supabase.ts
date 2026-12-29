@@ -22,6 +22,7 @@ import {
   type Briefing,
   type BriefingBody,
   type BriefingCitations,
+  cleanEditorialText,
   type ClusterGroup,
   type ClusterPuzzle,
   type ClusterTier,
@@ -34,6 +35,8 @@ import {
   getClusterPuzzles,
   getFacetBreakdown,
   getTwtwEditions,
+  sanitizeBriefingForDisplay,
+  sanitizeFacetBreakdownForDisplay,
   type TwtwEdition,
   type TwtwQuestion,
 } from "@/lib/seed";
@@ -72,7 +75,6 @@ export const FACET_DETAIL_COLUMNS = [
   "source_outlets",
   "points_of_agreement",
   "points_of_disagreement",
-  "coverage_gaps",
 ] as const;
 
 export const CLUSTER_GAME_COLUMNS = [
@@ -181,16 +183,15 @@ async function supabaseGet<T>(pathAndQuery: string): Promise<T | null> {
 }
 
 function isMockStory(storyId: string, isMockFlag?: boolean): boolean {
-  return Boolean(isMockFlag) || storyId.startsWith("mock_");
+  return (
+    Boolean(isMockFlag) ||
+    storyId.startsWith("mock_") ||
+    storyId.startsWith("dryrun_")
+  );
 }
 
-function sortLiveAheadOfMock(items: Briefing[]): Briefing[] {
+function sortByPublishedDesc(items: Briefing[]): Briefing[] {
   return [...items].sort((a, b) => {
-    const aMock = isMockStory(a.story_id, a.is_mock);
-    const bMock = isMockStory(b.story_id, b.is_mock);
-    if (aMock !== bMock) {
-      return aMock ? 1 : -1;
-    }
     const aTime = Date.parse(a.published_at) || 0;
     const bTime = Date.parse(b.published_at) || 0;
     return bTime - aTime;
@@ -198,8 +199,9 @@ function sortLiveAheadOfMock(items: Briefing[]): Briefing[] {
 }
 
 function mapArticleRowToBriefing(row: ArticleRow): Briefing {
-  const mockRow = row.story_id.startsWith("mock_");
-  return {
+  const mockRow = isMockStory(row.story_id);
+  const seedMatch = mockRow ? getBriefingById(row.story_id) : undefined;
+  return sanitizeBriefingForDisplay({
     story_id: row.story_id,
     headline: row.headline,
     dek: row.dek ?? "",
@@ -223,12 +225,13 @@ function mapArticleRowToBriefing(row: ArticleRow): Briefing {
       what_happens_next: [],
       gen_z_implications: [],
     },
+    sources: seedMatch?.sources,
     uncertainties: row.uncertainties ?? [],
     source_outlets: row.source_outlets ?? [],
     significance_score: row.significance_score ?? 7,
     published_at: row.published_at ?? row.created_at ?? new Date().toISOString(),
     is_mock: mockRow,
-  };
+  });
 }
 
 function mapFacetRowsToBreakdown(
@@ -249,18 +252,18 @@ function mapFacetRowsToBreakdown(
   const first = rows[0];
   const seedMatch = getFacetBreakdown(storyId);
 
-  return {
+  return sanitizeFacetBreakdownForDisplay({
     story_id: storyId,
     question:
       seedMatch?.question ??
-      `Who gains, who bears the risk, and how do stakeholders weigh "${headline}"?`,
+      `Who gains, who bears the risk, and how do key stakeholders weigh "${cleanEditorialText(
+        headline
+      )}"?`,
     facets,
     points_of_agreement: first?.points_of_agreement ?? [],
     points_of_disagreement: first?.points_of_disagreement ?? [],
-    coverage_gaps: first?.coverage_gaps ?? [],
-    source_chunks: seedMatch?.source_chunks ?? [],
     is_mock: false,
-  };
+  });
 }
 
 export interface FeedDataResult {
@@ -285,13 +288,14 @@ export async function fetchFeedData(): Promise<FeedDataResult> {
   }
 
   const selectCols = encodeURIComponent(buildFeedSelectQuery());
-  const rows = await supabaseGet<ArticleRow[]>(
-    `articles?select=${selectCols}&order=published_at.desc.nullslast,created_at.desc&limit=24`
+  // Strictly query non-mock live articles first so mock rows never crowd out or mix with real stories.
+  const liveRows = await supabaseGet<ArticleRow[]>(
+    `articles?select=${selectCols}&story_id=not.like.mock_*&story_id=not.like.dryrun_*&order=published_at.desc.nullslast,created_at.desc&limit=24`
   );
 
-  if (!rows || rows.length === 0) {
-    return seedFallback();
-  }
+  const realBriefings = (liveRows ?? [])
+    .map(mapArticleRowToBriefing)
+    .filter((b) => !isMockStory(b.story_id, b.is_mock));
 
   // Explicit single-column check for existing Facet breakdowns (no select('*')).
   const facetLinks = await supabaseGet<{ story_id: string }[]>(
@@ -301,10 +305,30 @@ export async function fetchFeedData(): Promise<FeedDataResult> {
     (facetLinks ?? []).map((r) => r.story_id).filter(Boolean)
   );
 
+  if (realBriefings.length > 0) {
+    const realIds = new Set(realBriefings.map((b) => b.story_id));
+    const filteredFacetIds = new Set(
+      Array.from(facetStoryIds).filter((id) => realIds.has(id))
+    );
+    return {
+      briefings: sortByPublishedDesc(realBriefings),
+      facetStoryIds: filteredFacetIds,
+      isLive: true,
+    };
+  }
+
+  // Day-0 fallback only when zero real articles exist in Supabase yet.
+  const fallbackRows = await supabaseGet<ArticleRow[]>(
+    `articles?select=${selectCols}&order=published_at.desc.nullslast,created_at.desc&limit=12`
+  );
+  if (!fallbackRows || fallbackRows.length === 0) {
+    return seedFallback();
+  }
+
   return {
-    briefings: sortLiveAheadOfMock(rows.map(mapArticleRowToBriefing)),
+    briefings: sortByPublishedDesc(fallbackRows.map(mapArticleRowToBriefing)),
     facetStoryIds,
-    isLive: true,
+    isLive: false,
   };
 }
 
@@ -319,12 +343,14 @@ export async function fetchStaticStoryIds(): Promise<{ story_id: string }[]> {
     "articles?select=story_id&order=published_at.desc.nullslast,created_at.desc&limit=24"
   );
   const liveStoryIds = (liveIds ?? []).map((r) => r.story_id);
-  const nonMockLive = liveStoryIds.filter((id) => !id.startsWith("mock_"));
-  const mockOrSeed = [
-    ...liveStoryIds.filter((id) => id.startsWith("mock_")),
-    ...seedIds,
-  ];
-  const merged = new Set<string>([...nonMockLive, ...mockOrSeed]);
+  const nonMockLive = liveStoryIds.filter((id) => !isMockStory(id));
+
+  // Once real live articles exist in Supabase, prebuild strictly real story routes.
+  if (nonMockLive.length > 0) {
+    return Array.from(new Set(nonMockLive)).map((story_id) => ({ story_id }));
+  }
+
+  const merged = new Set<string>([...liveStoryIds, ...seedIds]);
   return Array.from(merged).map((story_id) => ({ story_id }));
 }
 
@@ -491,11 +517,13 @@ export async function fetchTwtwEditions(): Promise<TwtwEdition[]> {
           id: q.id ?? `${r.slug}_q${idx + 1}`,
           domain: q.domain ?? "Briefing",
           region: q.region ?? "Global",
-          prompt: q.question || q.prompt || `Question ${idx + 1}`,
+          prompt: cleanEditorialText(
+            q.question || q.prompt || `Question ${idx + 1}`
+          ),
           options: Array.isArray(q.options) ? q.options.slice(0, 4) : [],
           correct_index:
             typeof q.correct_index === "number" ? q.correct_index : 0,
-          explanation: q.explanation ?? "",
+          explanation: cleanEditorialText(q.explanation ?? ""),
           related_href: href,
           related_label:
             q.related_label ||

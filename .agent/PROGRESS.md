@@ -1,6 +1,8 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
+- **Phase F (Conversational Chat Redesign & High Visibility for the Debate Room):** [DONE] (2026-12-29)
+- **Phase E (Newsroom Editorial Voice, Hide Internal Technical Metadata & Wire Real Source Links):** [DONE] (2026-12-29)
 - **Phase D (Admin Manual Game Builders with Scheduled Publishing):** [DONE] (2026-12-29)
 - **Phase C (Supabase Auth, Profiles, Admin Permissions & Cloud Game Progress):** [DONE] (2026-12-29)
 - **Phase B (2-Level Hierarchical Tag Search & Visual Card Redesign):** [DONE] (2026-12-29)
@@ -8,6 +10,14 @@
 - **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
+- **Phase F — Conversational Chat Redesign & High Visibility for the Debate Room:**
+  - Added prominent `JoinDebateCtaBanner` (**"Join the Debate — Challenge This Story →"**) directly under the headline/visual header on `/facets/[story_id]/page.tsx` (`OpenDebateLink` + `triggerOpenDebateRoom()` smoothly scrolls to and opens `#roundtable-debate-room`), and updated feed cards on `/` (`FeedFilterBar.tsx`) to display **"Read Angles & Debate →"**.
+  - Redesigned `web/src/components/RoundtableDrawer.tsx` as a WhatsApp / Instagram DM-style group chat thread: incoming left-aligned bubbles for **`Moderator`** (dark slate) and each **Stakeholder persona** (`Policy Makers`, `Students & Young Workers`, `Employers & Investors`, `Independent Auditors`, etc.) with circular avatar initials and subtle persona accents; right-aligned indigo bubbles for the user's messages; 3 one-tap conversation-starter chips on an empty chat; a compact collapsible `"Key Points Covered"` pill bar replacing the old academic argument map; and a bottom input bar (`"Reply to Moderator or challenge a point..."` + **Send** + `"X of 5 turns"` counter).
+  - Updated `web/src/app/api/debate/route.ts` system prompt and deterministic fallback so responses sound conversational, firm, sharp, and newsroom-polished while preserving the strict 5-turn cap, `<800`-token input budget, and anti-sycophancy guard.
+- **Phase E — Newsroom Editorial Voice, Hide Internal Technical Metadata & Wire Real Source Links:**
+  - Removed all internal ML/debugging UI from user-facing pages (`/` and `/facets/[story_id]`): stripped `COVERAGE GAPS`, `SOURCE CHUNKS REFERENCE`, `Open Uncertainty` debug boxes, inline bracketed chunk IDs (`[politico_eu_01:S2]`, etc.), `conf:` confidence tags, and raw `FACT`/`CAUSAL`/`PREDICTION` badges; redesigned stakeholder cards with clean editorial layout (`Perspective`, `At Stake`, `Viewpoint`, `Key Points`, `Counterpoint`, `Common Ground`, `Core Tensions`) plus read-time sanitization (`cleanEditorialText`) for older database rows.
+  - Wired every source outlet pill on `/` and `/facets/[story_id]` to `<a href="..." target="_blank" rel="noopener noreferrer">` resolving the direct source article URL stored in `citations` / `sources` (persisted via `extract_cluster_sources()` in `pipeline/generate_stage3.py` and `citations.sources` / `citations.source_urls` in `pipeline/db_writer.py`), with a complete 38-outlet homepage fallback table and zero `<iframe>` embeds.
+  - Upgraded Stage 3 Briefing & Facet system prompts in `.agent/context/prompt_templates.md` and polished `data/seed_mock_data.json` to an authoritative *Reuters* / *Financial Times* / *The Economist* newsroom voice with zero pipeline/ML jargon; also hardened `web/src/lib/auth.ts` URL normalization, `apikey` + `Authorization: Bearer` headers, and Supabase error surfacing.
 - **Phase D — Admin Manual Game Builders with Scheduled Publishing:**
   - Created `web/src/lib/adminGames.ts` and `web/src/components/AdminAddGameButton.tsx` for authenticated admin CRUD (`cluster_games` & `twtw_games`), auto-slug generation, and `publish_at > now()` scheduled draft detection.
   - Built `/games/clusters/new` (`web/src/app/games/clusters/new/page.tsx` + `ClustersAdminBuilder.tsx`): Game Title, auto-generated/editable Slug, `publish_at` datetime scheduler, 4 tier group editors (Green/Yellow/Orange/Red, 16 distinct tiles validation, category, explanation, optional context link URL), existing/scheduled puzzle editor list, `"Scheduled / Draft"` badges (also shown to admins on `/games/clusters`), and non-admin access guard.
@@ -20,4 +30,4 @@
 
 ## Exact Next Steps
 - **Run `supabase/migrations/003_auth_games_admin.sql` in Supabase SQL Editor** (if not yet executed) and promote your account via `UPDATE public.profiles SET role = 'admin' WHERE email = '<your-email>';`.
-- **Push `main` to GitHub/Vercel** to deploy Phases 6, A, B, C, and D, or start a fresh chat for **Phase 7 (FYP 4-Tier Ablations, Co-STORM Harness & QLoRA/DPO Scripts)**.
+- **Push `main` to GitHub/Vercel** to deploy Phases 6, A, B, C, D, E, and F (plus the `/signup` & `/login` Supabase Auth header/URL fix), or start a fresh chat for **Phase 7 (FYP 4-Tier Ablations, Co-STORM Harness & QLoRA/DPO Scripts)**.

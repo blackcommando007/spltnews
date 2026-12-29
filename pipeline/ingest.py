@@ -1,23 +1,26 @@
-"""Stage 1 Ingestion Skeleton (dry-run only) for SPLTNEWS (Project Prism).
+"""Stage 1 RSS & YouTube RSS Ingester + Multi-Outlet Event Clusterer for SPLTNEWS.
 
 Reads `.agent/context/sources_rss.md`, skips every `TODO_VERIFY_*` URL
 (`enabled=false`), fetches active Open RSS and paywalled-outlet YouTube RSS
 feeds via `feedparser`, extracts clean text for Open RSS only via
-`trafilatura`, deduplicates by SHA-256 canonical URL, drops `<250`-word stubs
-on Open RSS articles, and writes candidate clusters to
-`data/sample_clusters.json`.
-
-Dry-run only: does NOT call Supabase or Gemini API.
+`trafilatura`, deduplicates by SHA-256 canonical URL + 7-day recency window +
+same-outlet cosine > 0.85 near-duplicate drop, splits articles into cited
+sentence chunks (`S1`..`S5`) with preserved `source_url`, and clusters items
+into coherent 2+ outlet event clusters (`data/sample_clusters.json`).
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
-import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import hashlib
+import html
+import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -37,9 +40,118 @@ SOURCES_MD_PATH = REPO_ROOT / ".agent" / "context" / "sources_rss.md"
 OUTPUT_PATH = REPO_ROOT / "data" / "sample_clusters.json"
 
 MIN_WORD_COUNT = 250
-USER_AGENT = "SPLTNEWS-Ingest/0.1 (NTU FYP; academic research; polite RSS reader)"
+RECENCY_WINDOW_DAYS = 7
+SAME_OUTLET_DEDUP_COSINE = 0.85
+EVENT_CLUSTER_SEED_COSINE = 0.50
+EVENT_CLUSTER_MEAN_COSINE = 0.47
+MAX_ITEMS_PER_CLUSTER = 6
+MAX_CANDIDATE_CLUSTERS = 8
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+USER_AGENT = "SPLTNEWS-Ingest/1.0 (NTU FYP; multi-perspective news research; polite RSS reader)"
 TRACKING_PARAMS = frozenset(
-    {"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid"}
+    {
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "fbclid",
+        "gclid",
+        "ocid",
+        "at_medium",
+        "at_campaign",
+    }
+)
+
+_STOPWORDS = frozenset(
+    {
+        "about",
+        "after",
+        "again",
+        "against",
+        "amid",
+        "also",
+        "among",
+        "around",
+        "back",
+        "because",
+        "been",
+        "before",
+        "being",
+        "between",
+        "both",
+        "could",
+        "days",
+        "does",
+        "down",
+        "during",
+        "each",
+        "even",
+        "first",
+        "from",
+        "government",
+        "have",
+        "into",
+        "just",
+        "last",
+        "latest",
+        "like",
+        "live",
+        "make",
+        "many",
+        "more",
+        "most",
+        "much",
+        "must",
+        "news",
+        "next",
+        "only",
+        "other",
+        "over",
+        "people",
+        "report",
+        "reports",
+        "said",
+        "says",
+        "some",
+        "still",
+        "such",
+        "take",
+        "than",
+        "that",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "time",
+        "today",
+        "told",
+        "under",
+        "until",
+        "updates",
+        "very",
+        "video",
+        "watch",
+        "week",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "will",
+        "with",
+        "world",
+        "would",
+        "year",
+        "years",
+    }
 )
 
 
@@ -57,8 +169,16 @@ class SourceRecord:
 
 
 def slugify(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
-    return slug
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def strip_html_text(raw: str) -> str:
+    """Remove HTML tags, script fragments, and entities from RSS descriptions."""
+    if not raw:
+        return ""
+    unescaped = html.unescape(raw)
+    without_tags = re.sub(r"<[^>]+>", " ", unescaped)
+    return re.sub(r"\s+", " ", without_tags).strip()
 
 
 def canonicalize_url(raw_url: str) -> str:
@@ -82,6 +202,31 @@ def url_sha256(canonical_url: str) -> str:
 
 def parse_domains(raw: str) -> list[str]:
     return [d.strip() for d in raw.split(",") if d.strip()]
+
+
+def parse_published_datetime(raw: str) -> datetime | None:
+    """Parse RFC-2822 or ISO-8601 RSS timestamps into UTC."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    try:
+        dt = parsedate_to_datetime(cleaned)
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        pass
+    try:
+        dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def is_within_recency_window(raw_published: str, now_utc: datetime) -> bool:
+    dt = parse_published_datetime(raw_published)
+    if dt is None:
+        return True
+    cutoff = now_utc - timedelta(days=RECENCY_WINDOW_DAYS)
+    return dt >= cutoff
 
 
 def parse_sources_registry(md_path: Path = SOURCES_MD_PATH) -> list[SourceRecord]:
@@ -155,7 +300,7 @@ def extract_open_rss_text(url: str, fallback_summary: str) -> str:
                 no_fallback=False,
             )
             if extracted and extracted.strip():
-                return extracted.strip()
+                return strip_html_text(extracted)
     except Exception:
         pass
     return fallback_summary
@@ -165,121 +310,422 @@ def word_count(text: str) -> int:
     return len(re.findall(r"\b\w+\b", text))
 
 
-def fetch_feed_items(
-    source: SourceRecord,
-    seen_hashes: set[str],
-    max_per_feed: int,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    stats = {"fetched": 0, "duplicates_dropped": 0, "stubs_dropped": 0, "kept": 0}
-    if feedparser is None:
-        return [], stats
+def split_into_chunks(
+    source_prefix: str,
+    title: str,
+    body_text: str,
+    source_url: str,
+    *,
+    max_chunks: int = 5,
+) -> list[dict[str, str]]:
+    """Split extracted article text into 1-5 clean sentence passages (`S1`..`S5`)."""
+    clean_title = strip_html_text(title).rstrip(".")
+    clean_body = strip_html_text(body_text)
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?])\s+", clean_body)
+        if len(s.strip()) >= 25
+    ]
 
-    parsed = feedparser.parse(source.feed_url, agent=USER_AGENT)
-    entries = list(getattr(parsed, "entries", []))[:max_per_feed]
-    items: list[dict[str, Any]] = []
+    if not sentences:
+        lead = f"{clean_title}. {clean_body}".strip() if clean_body else clean_title
+        return [
+            {
+                "chunk_id": f"{source_prefix}:S1",
+                "text": lead[:450],
+                "source_url": source_url,
+            }
+        ]
 
-    for seq, entry in enumerate(entries, start=1):
-        stats["fetched"] += 1
-        raw_link = str(entry.get("link") or "").strip()
-        if not raw_link:
-            continue
-
-        canonical = canonicalize_url(raw_link)
-        digest = url_sha256(canonical)
-        if digest in seen_hashes:
-            stats["duplicates_dropped"] += 1
-            continue
-        seen_hashes.add(digest)
-
-        title = str(entry.get("title") or "").strip()
-        summary = str(entry.get("summary") or entry.get("description") or "").strip()
-        published_at = str(entry.get("published") or entry.get("updated") or "")
-
-        if source.feed_type == "youtube_rss":
-            # Never bypass paywalls: YouTube RSS keeps metadata only.
-            clean_text = summary
-            wc = word_count(f"{title} {clean_text}")
+    passages: list[str] = []
+    current = f"{clean_title}. {sentences[0]}".strip() if clean_title else sentences[0]
+    for sent in sentences[1:]:
+        if len(current) + 1 + len(sent) <= 380:
+            current = f"{current} {sent}"
         else:
-            clean_text = extract_open_rss_text(canonical, summary)
-            wc = word_count(clean_text)
-            if wc < MIN_WORD_COUNT:
-                stats["stubs_dropped"] += 1
+            passages.append(current[:460])
+            current = sent
+            if len(passages) >= max_chunks - 1:
+                break
+    if current and len(passages) < max_chunks:
+        passages.append(current[:460])
+
+    return [
+        {
+            "chunk_id": f"{source_prefix}:S{idx}",
+            "text": passage,
+            "source_url": source_url,
+        }
+        for idx, passage in enumerate(passages[:max_chunks], start=1)
+    ]
+
+
+def _fetch_single_source_raw(
+    source: SourceRecord,
+    max_per_feed: int,
+    now_utc: datetime,
+) -> tuple[SourceRecord, list[dict[str, Any]], dict[str, int], str | None]:
+    stats = {
+        "fetched": 0,
+        "stale_dropped": 0,
+        "stubs_dropped": 0,
+    }
+    if feedparser is None:
+        return source, [], stats, None
+
+    try:
+        parsed = feedparser.parse(source.feed_url, agent=USER_AGENT)
+        entries = list(getattr(parsed, "entries", []))[:max_per_feed]
+        candidates: list[dict[str, Any]] = []
+
+        for seq, entry in enumerate(entries, start=1):
+            stats["fetched"] += 1
+            raw_link = str(entry.get("link") or "").strip()
+            if not raw_link:
                 continue
 
-        stats["kept"] += 1
-        source_prefix = f"{source.id}_{seq:02d}"
-        items.append(
-            {
-                "source_id": source_prefix,
-                "outlet": source.outlet,
-                "region": source.region,
-                "bias_prior": source.bias_prior,
-                "feed_type": source.feed_type,
-                "paywalled": source.paywalled,
-                "canonical_url": canonical,
-                "url_hash": digest,
-                "title": title,
-                "summary": summary[:400],
-                "word_count": wc,
-                "published_at": published_at,
-                "domains": source.domains,
-                "chunk_ids": [f"{source_prefix}:S1"],
-            }
+            published_raw = str(entry.get("published") or entry.get("updated") or "").strip()
+            if not is_within_recency_window(published_raw, now_utc):
+                stats["stale_dropped"] += 1
+                continue
+
+            canonical = canonicalize_url(raw_link)
+            digest = url_sha256(canonical)
+            title = strip_html_text(str(entry.get("title") or ""))
+            summary = strip_html_text(
+                str(entry.get("summary") or entry.get("description") or "")
+            )
+            if not title:
+                continue
+
+            parsed_dt = parse_published_datetime(published_raw)
+            iso_published = parsed_dt.isoformat() if parsed_dt else now_utc.isoformat()
+
+            if source.feed_type == "youtube_rss":
+                # Never bypass paywalls: YouTube RSS keeps public title/description only.
+                clean_text = summary
+                wc = word_count(f"{title} {clean_text}")
+                if wc < 18:
+                    stats["stubs_dropped"] += 1
+                    continue
+            else:
+                clean_text = extract_open_rss_text(canonical, summary)
+                wc = word_count(clean_text)
+                if wc < MIN_WORD_COUNT:
+                    stats["stubs_dropped"] += 1
+                    continue
+
+            source_prefix = f"{source.id}_{seq:02d}"
+            chunks = split_into_chunks(source_prefix, title, clean_text, canonical)
+            candidates.append(
+                {
+                    "source_id": source_prefix,
+                    "outlet": source.outlet,
+                    "region": source.region,
+                    "bias_prior": source.bias_prior,
+                    "feed_type": source.feed_type,
+                    "paywalled": source.paywalled,
+                    "canonical_url": canonical,
+                    "source_url": canonical,
+                    "url": canonical,
+                    "url_hash": digest,
+                    "title": title,
+                    "summary": (summary or clean_text)[:480],
+                    "word_count": wc,
+                    "published_at": iso_published,
+                    "domains": source.domains,
+                    "chunk_ids": [c["chunk_id"] for c in chunks],
+                    "chunks": chunks,
+                }
+            )
+        return source, candidates, stats, None
+    except Exception as exc:
+        return source, [], stats, str(exc)
+
+
+def extract_salient_tokens(text: str) -> set[str]:
+    """Extract lowercase content words (>= 4 chars, non-stopword) for entity anchoring."""
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", text)
+    salient: set[str] = set()
+    for tok in tokens:
+        low = tok.lower().strip("'-")
+        if len(low) >= 4 and low not in _STOPWORDS:
+            salient.add(low)
+        elif tok.isupper() and len(tok) >= 2 and low not in _STOPWORDS:
+            # Preserve acronyms like AI, EU, UK, US, UN, IMF, MAS, TSMC, Fed
+            salient.add(low)
+    return salient
+
+
+def _compute_tfidf_vectors(texts: list[str]) -> list[dict[str, float]]:
+    doc_tokens = [extract_salient_tokens(t) for t in texts]
+    n_docs = max(1, len(texts))
+    df: dict[str, int] = {}
+    for toks in doc_tokens:
+        for tok in toks:
+            df[tok] = df.get(tok, 0) + 1
+
+    vectors: list[dict[str, float]] = []
+    for toks in doc_tokens:
+        vec: dict[str, float] = {}
+        for tok in toks:
+            vec[tok] = math.log((n_docs + 1) / (df.get(tok, 1) + 1)) + 1.0
+        norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
+        vectors.append({k: v / norm for k, v in vec.items()})
+    return vectors
+
+
+def _pairwise_cosine_matrix(
+    items: list[dict[str, Any]],
+    *,
+    use_embeddings: bool = True,
+) -> list[list[float]]:
+    n = len(items)
+    if n == 0:
+        return []
+    texts = [
+        f"{it.get('title', '')}. {str(it.get('summary', ''))[:300]}".strip()
+        for it in items
+    ]
+
+    if use_embeddings and n >= 2:
+        try:
+            from sentence_transformers import SentenceTransformer  # type: ignore[import-untyped]
+
+            model = SentenceTransformer(EMBEDDING_MODEL_NAME)
+            emb = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+            matrix: list[list[float]] = [[0.0] * n for _ in range(n)]
+            for i in range(n):
+                matrix[i][i] = 1.0
+                row_i = emb[i]
+                for j in range(i + 1, n):
+                    sim = float(sum(float(a) * float(b) for a, b in zip(row_i, emb[j])))
+                    matrix[i][j] = sim
+                    matrix[j][i] = sim
+            return matrix
+        except Exception:
+            pass
+
+    vecs = _compute_tfidf_vectors(texts)
+    matrix = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        matrix[i][i] = 1.0
+        vi = vecs[i]
+        for j in range(i + 1, n):
+            vj = vecs[j]
+            if len(vi) > len(vj):
+                vi_iter, vj_lookup = vj, vi
+            else:
+                vi_iter, vj_lookup = vi, vj
+            sim = sum(val * vj_lookup.get(tok, 0.0) for tok, val in vi_iter.items())
+            matrix[i][j] = sim
+            matrix[j][i] = sim
+    return matrix
+
+
+def deduplicate_near_identical_items(
+    items: list[dict[str, Any]],
+    sim_matrix: list[list[float]],
+) -> tuple[list[int], int]:
+    """Drop cosine > 0.85 same-outlet reposts (or > 0.96 wire clones) while preserving multi-outlet coverage."""
+    kept_indices: list[int] = []
+    dropped = 0
+    for idx, item in enumerate(items):
+        is_dup = False
+        for kept_idx in kept_indices:
+            sim = sim_matrix[idx][kept_idx]
+            same_outlet = item.get("outlet") == items[kept_idx].get("outlet")
+            if (same_outlet and sim > SAME_OUTLET_DEDUP_COSINE) or sim > 0.96:
+                is_dup = True
+                break
+        if is_dup:
+            dropped += 1
+        else:
+            kept_indices.append(idx)
+    return kept_indices, dropped
+
+
+def build_candidate_clusters(
+    items: list[dict[str, Any]],
+    *,
+    use_embeddings: bool = True,
+) -> list[dict[str, Any]]:
+    """Cluster ingested articles into coherent 2+ outlet news event clusters."""
+    if len(items) < 2:
+        return []
+
+    sim_matrix = _pairwise_cosine_matrix(items, use_embeddings=use_embeddings)
+    kept_indices, _ = deduplicate_near_identical_items(items, sim_matrix)
+    if len(kept_indices) < 2:
+        return []
+
+    token_sets = {
+        i: extract_salient_tokens(
+            f"{items[i].get('title', '')} {str(items[i].get('summary', ''))[:240]}"
         )
+        for i in kept_indices
+    }
 
-    return items, stats
+    def _same_event(i: int, j: int) -> bool:
+        sim = sim_matrix[i][j]
+        shared = len(token_sets[i] & token_sets[j])
+        if sim >= 0.64 and shared >= 1:
+            return True
+        if sim >= EVENT_CLUSTER_SEED_COSINE and shared >= 2:
+            return True
+        # Pure lexical fallback threshold when sentence-transformers is bypassed
+        if not use_embeddings and sim >= 0.30 and shared >= 2:
+            return True
+        return False
 
+    # Rank candidate seeds by how many distinct outlets corroborate them
+    neighbor_outlets: dict[int, set[str]] = {}
+    for i in kept_indices:
+        outlets = {items[i]["outlet"]}
+        for j in kept_indices:
+            if i != j and _same_event(i, j):
+                outlets.add(items[j]["outlet"])
+        neighbor_outlets[i] = outlets
 
-def build_candidate_clusters(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Group candidate items by primary region for dry-run inspection."""
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for item in items:
-        key = item["region"]
-        grouped.setdefault(key, []).append(item)
+    ordered_seeds = sorted(
+        kept_indices,
+        key=lambda i: (
+            len(neighbor_outlets[i]),
+            items[i].get("word_count", 0),
+        ),
+        reverse=True,
+    )
 
+    assigned: set[int] = set()
+    raw_clusters: list[tuple[float, list[int]]] = []
+
+    for seed in ordered_seeds:
+        if seed in assigned or len(neighbor_outlets[seed]) < 2:
+            continue
+
+        members = [seed]
+        seen_outlets = {items[seed]["outlet"]}
+
+        candidates = [
+            j
+            for j in kept_indices
+            if j != seed and j not in assigned and _same_event(seed, j)
+        ]
+        candidates.sort(key=lambda j: sim_matrix[seed][j], reverse=True)
+
+        for cand in candidates:
+            cand_outlet = items[cand]["outlet"]
+            if cand_outlet in seen_outlets:
+                continue
+            mean_sim = sum(sim_matrix[m][cand] for m in members) / len(members)
+            min_mean = EVENT_CLUSTER_MEAN_COSINE if use_embeddings else 0.26
+            if mean_sim < min_mean:
+                continue
+            members.append(cand)
+            seen_outlets.add(cand_outlet)
+            if len(members) >= MAX_ITEMS_PER_CLUSTER:
+                break
+
+        if len(seen_outlets) >= 2:
+            assigned.update(members)
+            pair_sims = [
+                sim_matrix[a][b]
+                for idx_a, a in enumerate(members)
+                for b in members[idx_a + 1 :]
+            ]
+            avg_coh = sum(pair_sims) / max(1, len(pair_sims))
+            raw_clusters.append((avg_coh, members))
+
+    raw_clusters.sort(
+        key=lambda entry: (len(entry[1]), round(entry[0], 3)),
+        reverse=True,
+    )
+
+    date_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
     clusters: list[dict[str, Any]] = []
-    for region, region_items in sorted(grouped.items()):
-        domains = sorted({d for it in region_items for d in it["domains"]})
+    for seq, (coherence, member_indices) in enumerate(
+        raw_clusters[:MAX_CANDIDATE_CLUSTERS], start=1
+    ):
+        cluster_items = [items[i] for i in member_indices]
+        regions = list(dict.fromkeys(it["region"] for it in cluster_items if it.get("region")))
+        domains = sorted({d for it in cluster_items for d in it.get("domains", [])})
         mean_bias = round(
-            sum(it["bias_prior"] for it in region_items) / len(region_items), 3
+            sum(float(it.get("bias_prior", 0.0)) for it in cluster_items) / len(cluster_items),
+            3,
         )
+        lead_slug = slugify(cluster_items[0].get("title", "story"))[:42].strip("_") or "story"
         clusters.append(
             {
-                "cluster_id": f"dryrun_{region.lower()}_001",
-                "regions": [region],
+                "cluster_id": f"event_{date_tag}_{seq:02d}_{lead_slug}",
+                "regions": regions,
                 "domains": domains,
-                "headline_candidates": [it["title"] for it in region_items[:5]],
-                "item_count": len(region_items),
+                "headline_candidates": [it["title"] for it in cluster_items[:5]],
+                "item_count": len(cluster_items),
+                "outlet_count": len({it["outlet"] for it in cluster_items}),
+                "coherence_cosine": round(coherence, 3),
                 "mean_bias_prior": mean_bias,
-                "items": region_items,
+                "items": cluster_items,
             }
         )
+
     return clusters
 
 
-def run_ingest(max_per_feed: int = 5, parse_only: bool = False) -> dict[str, Any]:
+def run_ingest(max_per_feed: int = 12, parse_only: bool = False) -> dict[str, Any]:
     sources = parse_sources_registry(SOURCES_MD_PATH)
     enabled_sources = [s for s in sources if s.enabled]
     skipped_sources = [s for s in sources if not s.enabled]
 
+    now_utc = datetime.now(timezone.utc)
     seen_hashes: set[str] = set()
     all_items: list[dict[str, Any]] = []
-    totals = {"fetched": 0, "duplicates_dropped": 0, "stubs_dropped": 0, "kept": 0}
+    totals = {
+        "fetched": 0,
+        "stale_dropped": 0,
+        "duplicates_dropped": 0,
+        "stubs_dropped": 0,
+        "kept": 0,
+    }
     errors: list[dict[str, str]] = []
 
     if not parse_only:
-        for src in enabled_sources:
-            try:
-                items, st = fetch_feed_items(src, seen_hashes, max_per_feed)
-                all_items.extend(items)
-                for key in totals:
-                    totals[key] += st[key]
-            except Exception as exc:
-                errors.append({"source": src.id, "error": str(exc)})
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [
+                pool.submit(_fetch_single_source_raw, src, max_per_feed, now_utc)
+                for src in enabled_sources
+            ]
+            results = [fut.result() for fut in futures]
+
+        for src, candidates, st, err in results:
+            totals["fetched"] += st["fetched"]
+            totals["stale_dropped"] += st["stale_dropped"]
+            totals["stubs_dropped"] += st["stubs_dropped"]
+            if err:
+                errors.append({"source": src.id, "error": err})
+                continue
+            for item in candidates:
+                digest = item["url_hash"]
+                if digest in seen_hashes:
+                    totals["duplicates_dropped"] += 1
+                    continue
+                seen_hashes.add(digest)
+                all_items.append(item)
+
+        if len(all_items) >= 2:
+            sim_matrix = _pairwise_cosine_matrix(all_items, use_embeddings=True)
+            kept_idx, near_dups = deduplicate_near_identical_items(all_items, sim_matrix)
+            totals["duplicates_dropped"] += near_dups
+            all_items = [all_items[i] for i in kept_idx]
+
+        totals["kept"] = len(all_items)
+
+    candidate_clusters = (
+        [] if parse_only else build_candidate_clusters(all_items, use_embeddings=True)
+    )
 
     payload = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "dry_run": True,
+        "generated_at": now_utc.isoformat(),
+        "dry_run": parse_only,
         "parse_only": parse_only,
         "min_word_count_open_rss": MIN_WORD_COUNT,
         "registry_summary": {
@@ -289,8 +735,9 @@ def run_ingest(max_per_feed: int = 5, parse_only: bool = False) -> dict[str, Any
             "skipped_ids": [s.id for s in skipped_sources],
         },
         "ingest_stats": totals,
+        "cluster_count": len(candidate_clusters),
         "errors": errors,
-        "candidate_clusters": build_candidate_clusters(all_items),
+        "candidate_clusters": candidate_clusters,
         "enabled_registry_preview": [asdict(s) for s in enabled_sources],
     }
 
@@ -300,8 +747,8 @@ def run_ingest(max_per_feed: int = 5, parse_only: bool = False) -> dict[str, Any
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SPLTNEWS Stage 1 RSS dry-run ingester")
-    parser.add_argument("--max-per-feed", type=int, default=5, help="Max entries per feed")
+    parser = argparse.ArgumentParser(description="SPLTNEWS Stage 1 RSS ingester & event clusterer")
+    parser.add_argument("--max-per-feed", type=int, default=12, help="Max entries per feed")
     parser.add_argument(
         "--parse-only",
         action="store_true",
@@ -314,7 +761,8 @@ def main() -> None:
     print(
         f"Done: {summary['enabled_sources']} enabled / "
         f"{summary['skipped_todo_verify']} skipped (TODO_VERIFY_*), "
-        f"{result['ingest_stats']['kept']} items kept -> {OUTPUT_PATH}"
+        f"{result['ingest_stats']['kept']} items kept -> "
+        f"{result['cluster_count']} multi-outlet event cluster(s) -> {OUTPUT_PATH}"
     )
 
 

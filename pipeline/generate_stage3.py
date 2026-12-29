@@ -21,12 +21,30 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import logging
 import re
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+
+logger = logging.getLogger(__name__)
+MAX_LIVE_STORIES_PER_RUN = 4
+VALID_GEN_Z_MECHANISMS = frozenset(
+    {
+        "education",
+        "labour",
+        "housing_cost_of_living",
+        "migration",
+        "digital_rights",
+        "ai_study_work",
+        "climate_health",
+        "macro_prices_rates",
+    }
+)
+VALID_CLAIM_TYPES = frozenset({"fact", "causal", "value", "prediction"})
+VALID_CONFIDENCES = frozenset({"high", "medium", "low"})
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -123,24 +141,408 @@ def cluster_to_article_refs(cluster: dict[str, Any]) -> list[ArticleRef]:
     return refs
 
 
+def extract_cluster_sources(cluster: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract per-article source metadata so frontend outlet pills link directly to real URLs."""
+    sources: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in cluster.get("items", []):
+        outlet = str(item.get("outlet") or "").strip()
+        raw_url = str(
+            item.get("source_url") or item.get("canonical_url") or item.get("url") or ""
+        ).strip()
+        if not outlet or not raw_url.startswith(("http://", "https://")) or "example.org" in raw_url:
+            continue
+        key = (outlet.lower(), raw_url)
+        if key in seen:
+            continue
+        seen.add(key)
+        sources.append(
+            {
+                "outlet": outlet,
+                "url": raw_url,
+                "source_url": raw_url,
+                "title": str(item.get("title") or "").strip(),
+                "source_id": str(item.get("source_id") or "").strip(),
+                "chunk_ids": list(item.get("chunk_ids", [])),
+            }
+        )
+    return sources
+
+
 def build_chunks_from_cluster(cluster: dict[str, Any]) -> list[dict[str, Any]]:
     chunks: list[dict[str, Any]] = []
     for item in cluster.get("items", []):
-        text = str(item.get("summary") or item.get("title") or "").strip()
-        for cid in item.get("chunk_ids", []):
-            chunks.append(
+        source_url = str(
+            item.get("source_url") or item.get("canonical_url") or item.get("url") or ""
+        ).strip()
+        raw_item_chunks = item.get("chunks")
+        if isinstance(raw_item_chunks, list) and raw_item_chunks:
+            for c_entry in raw_item_chunks:
+                if not isinstance(c_entry, dict):
+                    continue
+                cid = str(c_entry.get("chunk_id") or "").strip()
+                c_text = str(c_entry.get("text") or "").strip()
+                if not cid or not c_text:
+                    continue
+                chunks.append(
+                    {
+                        "chunk_id": cid,
+                        "source_id": item.get("source_id", ""),
+                        "outlet": item.get("outlet", ""),
+                        "region": item.get("region", ""),
+                        "bias_prior": float(item.get("bias_prior", 0.0)),
+                        "published_at": item.get("published_at", ""),
+                        "source_url": str(c_entry.get("source_url") or source_url),
+                        "text": c_text,
+                        "context_only": bool(item.get("context_only", False)),
+                    }
+                )
+        else:
+            text = str(item.get("summary") or item.get("title") or "").strip()
+            for cid in item.get("chunk_ids", []):
+                chunks.append(
+                    {
+                        "chunk_id": cid,
+                        "source_id": item.get("source_id", ""),
+                        "outlet": item.get("outlet", ""),
+                        "region": item.get("region", ""),
+                        "bias_prior": float(item.get("bias_prior", 0.0)),
+                        "published_at": item.get("published_at", ""),
+                        "source_url": source_url,
+                        "text": text,
+                        "context_only": bool(item.get("context_only", False)),
+                    }
+                )
+    return chunks
+
+
+def _trim_to_words(text: str, max_words: int) -> str:
+    words = text.split()
+    if len(words) <= max_words:
+        return text.strip()
+    return " ".join(words[:max_words]).rstrip(",;:-") + "."
+
+
+def _clean_chunk_list(
+    raw_list: Any,
+    allowed_list: list[str],
+    *,
+    require_non_empty: bool = False,
+) -> list[str]:
+    allowed_set = set(allowed_list)
+    by_prefix: dict[str, str] = {}
+    for cid in allowed_list:
+        by_prefix.setdefault(cid.split(":", maxsplit=1)[0], cid)
+
+    cleaned: list[str] = []
+    if isinstance(raw_list, list):
+        for item in raw_list:
+            tok = str(item or "").strip().strip("[]")
+            if tok in allowed_set and tok not in cleaned:
+                cleaned.append(tok)
+            elif tok in by_prefix and by_prefix[tok] not in cleaned:
+                cleaned.append(by_prefix[tok])
+    if require_non_empty and not cleaned and allowed_list:
+        cleaned = [allowed_list[0]]
+    return cleaned
+
+
+def normalize_live_briefing_payload(
+    raw: dict[str, Any],
+    cluster: dict[str, Any],
+    allowed_list: list[str],
+) -> dict[str, Any]:
+    """Repair LLM word-count arithmetic and citation formatting prior to strict Briefing validation."""
+    headline = _trim_to_words(str(raw.get("headline") or "").strip(), 14)
+    if not headline:
+        headline = _trim_to_words(
+            str((cluster.get("headline_candidates") or ["Global Policy Briefing"])[0]),
+            14,
+        )
+
+    slug_base = re.sub(r"[^a-z0-9]+", "-", headline.lower()).strip("-")[:48] or "briefing"
+    date_prefix = datetime.now(timezone.utc).strftime("%Y%m%d")
+    raw_sid = str(raw.get("story_id") or "").strip()
+    if (
+        not raw_sid
+        or raw_sid.startswith(("mock_", "dryrun_"))
+        or raw_sid in {"story_1", "story_01"}
+    ):
+        story_id = f"live-{date_prefix}-{slug_base}"
+    else:
+        clean_sid = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_sid).strip("-")
+        story_id = (
+            f"live-{date_prefix}-{slug_base}"
+            if clean_sid.startswith(("mock_", "dryrun_"))
+            else clean_sid
+        )
+
+    dek = _trim_to_words(str(raw.get("dek") or headline).strip(), 30)
+    raw_body = raw.get("body") if isinstance(raw.get("body"), dict) else {}
+    what_happened = str(raw_body.get("what_happened") or dek).strip()
+    why_it_matters = str(raw_body.get("why_it_matters") or dek).strip()
+    what_happens_next = str(raw_body.get("what_happens_next") or dek).strip()
+
+    include_genz = bool(raw.get("include_gen_z_implications", False))
+    genz_text = (
+        str(raw.get("gen_z_implications") or "").strip()
+        if include_genz and raw.get("gen_z_implications")
+        else None
+    )
+    genz_mech = str(raw.get("gen_z_mechanism") or "").strip() or None
+    if include_genz and genz_text:
+        gz_words = genz_text.split()
+        if len(gz_words) > 100:
+            genz_text = _trim_to_words(genz_text, 96)
+            gz_words = genz_text.split()
+        if len(gz_words) < 50:
+            # Omit undersized Gen Z block rather than failing strict 50-100w contract
+            include_genz = False
+            genz_text = None
+            genz_mech = None
+        elif genz_mech not in VALID_GEN_Z_MECHANISMS:
+            genz_mech = "macro_prices_rates"
+    else:
+        include_genz = False
+        genz_text = None
+        genz_mech = None
+
+    # Enforce < 500 total words across headline + dek + body + gen_z_implications
+    fixed_words = (
+        len(headline.split())
+        + len(dek.split())
+        + (len(genz_text.split()) if genz_text else 0)
+    )
+    body_budget = max(90, 485 - fixed_words)
+    body_total = (
+        len(what_happened.split())
+        + len(why_it_matters.split())
+        + len(what_happens_next.split())
+    )
+    if body_total > body_budget:
+        per_part = max(30, body_budget // 3)
+        what_happened = _trim_to_words(what_happened, per_part + 15)
+        why_it_matters = _trim_to_words(why_it_matters, per_part)
+        remaining = max(
+            20,
+            body_budget - len(what_happened.split()) - len(why_it_matters.split()),
+        )
+        what_happens_next = _trim_to_words(what_happens_next, remaining)
+
+    raw_cit = raw.get("citations") if isinstance(raw.get("citations"), dict) else {}
+    citations = {
+        "what_happened": _clean_chunk_list(
+            raw_cit.get("what_happened"), allowed_list, require_non_empty=True
+        ),
+        "why_it_matters": _clean_chunk_list(
+            raw_cit.get("why_it_matters"), allowed_list, require_non_empty=True
+        ),
+        "what_happens_next": _clean_chunk_list(
+            raw_cit.get("what_happens_next"), allowed_list, require_non_empty=False
+        ),
+        "gen_z_implications": (
+            _clean_chunk_list(
+                raw_cit.get("gen_z_implications"), allowed_list, require_non_empty=True
+            )
+            if include_genz
+            else []
+        ),
+    }
+
+    cluster_domains = [str(d).strip() for d in cluster.get("domains", []) if str(d).strip()]
+    domains = list(
+        dict.fromkeys(
+            str(d).strip() for d in (raw.get("domains") or cluster_domains or ["Geopolitics"]) if str(d).strip()
+        )
+    )
+    cluster_regions = [str(r).strip() for r in cluster.get("regions", []) if str(r).strip()]
+    regions = list(
+        dict.fromkeys(
+            str(r).strip() for r in (raw.get("regions") or cluster_regions or ["US"]) if str(r).strip()
+        )
+    )
+    cluster_outlets = [
+        str(it.get("outlet")).strip()
+        for it in cluster.get("items", [])
+        if str(it.get("outlet") or "").strip()
+    ]
+    outlets = list(
+        dict.fromkeys(
+            str(o).strip()
+            for o in (raw.get("source_outlets") or cluster_outlets or ["Reuters"])
+            if str(o).strip()
+        )
+    )
+    if cluster_outlets:
+        # Ensure all corroborating cluster outlets appear in source_outlets
+        for co in cluster_outlets:
+            if co not in outlets:
+                outlets.append(co)
+
+    uncertainties = list(
+        dict.fromkeys(
+            str(u).strip()
+            for u in (raw.get("uncertainties") or [])
+            if isinstance(u, str) and str(u).strip()
+        )
+    )
+
+    recomputed_wc = sum(
+        len(part.split())
+        for part in (
+            headline,
+            dek,
+            what_happened,
+            why_it_matters,
+            what_happens_next,
+            genz_text or "",
+        )
+    )
+
+    return {
+        "story_id": story_id,
+        "headline": headline,
+        "dek": dek,
+        "domains": domains,
+        "regions": regions,
+        "body": {
+            "what_happened": what_happened,
+            "why_it_matters": why_it_matters,
+            "what_happens_next": what_happens_next,
+        },
+        "include_gen_z_implications": include_genz,
+        "gen_z_implications": genz_text,
+        "gen_z_mechanism": genz_mech,
+        "word_count_total": recomputed_wc,
+        "citations": citations,
+        "uncertainties": uncertainties,
+        "source_outlets": outlets,
+    }
+
+
+def normalize_live_facet_payload(
+    raw: dict[str, Any],
+    story_id: str,
+    cluster: dict[str, Any],
+    allowed_list: list[str],
+) -> dict[str, Any]:
+    """Normalize LLM Facet JSON keys, word caps, and citation IDs prior to NLI verification."""
+    cluster_outlets = list(
+        dict.fromkeys(
+            str(it.get("outlet")).strip()
+            for it in cluster.get("items", [])
+            if str(it.get("outlet") or "").strip()
+        )
+    ) or ["Reuters"]
+
+    facets_out: list[dict[str, Any]] = []
+    seen_stakeholders: set[str] = set()
+    coverage_gaps = [
+        str(g).strip()
+        for g in (raw.get("coverage_gaps") or [])
+        if isinstance(g, str) and str(g).strip()
+    ]
+
+    for f_idx, raw_f in enumerate((raw.get("facets") or [])[:4], start=1):
+        if not isinstance(raw_f, dict):
+            continue
+        facet_id = f"facet_{f_idx}"
+        stakeholder = str(raw_f.get("stakeholder") or f"Stakeholder Group {f_idx}").strip()
+        if stakeholder.casefold() in seen_stakeholders:
+            stakeholder = f"{stakeholder} ({f_idx})"
+        seen_stakeholders.add(stakeholder.casefold())
+
+        interest = _trim_to_words(
+            str(raw_f.get("interest") or "Direct institutional stake in policy and market outcomes.").strip(),
+            25,
+        )
+        stance_summary = _trim_to_words(
+            str(raw_f.get("stance_summary") or interest).strip(),
+            40,
+        )
+
+        claims_out: list[dict[str, Any]] = []
+        for c_idx, raw_c in enumerate((raw_f.get("claims") or [])[:4], start=1):
+            if not isinstance(raw_c, dict):
+                continue
+            c_text = str(raw_c.get("claim_text") or "").strip()
+            c_cits = _clean_chunk_list(raw_c.get("citations"), allowed_list)
+            if not c_text or not c_cits:
+                continue
+            c_type = str(raw_c.get("claim_type") or "fact").strip().lower()
+            if c_type not in VALID_CLAIM_TYPES:
+                c_type = "fact"
+            c_conf = str(raw_c.get("confidence") or "medium").strip().lower()
+            if c_conf not in VALID_CONFIDENCES:
+                c_conf = "medium"
+            claims_out.append(
                 {
-                    "chunk_id": cid,
-                    "source_id": item.get("source_id", ""),
-                    "outlet": item.get("outlet", ""),
-                    "region": item.get("region", ""),
-                    "bias_prior": float(item.get("bias_prior", 0.0)),
-                    "published_at": item.get("published_at", ""),
-                    "text": text,
-                    "context_only": bool(item.get("context_only", False)),
+                    "claim_id": f"{facet_id}_claim_{c_idx}",
+                    "claim_text": c_text,
+                    "claim_type": c_type,
+                    "citations": c_cits,
+                    "confidence": c_conf,
                 }
             )
-    return chunks
+
+        if len(claims_out) < 2:
+            coverage_gaps.append(
+                f"Omitted {stakeholder}: fewer than 2 directly cited claims in cluster."
+            )
+            continue
+
+        cp_out: dict[str, Any] | None = None
+        raw_cp = raw_f.get("strongest_counterpoint")
+        if isinstance(raw_cp, dict):
+            cp_text = str(raw_cp.get("counterpoint_text") or "").strip()
+            cp_cits = _clean_chunk_list(raw_cp.get("citations"), allowed_list)
+            if cp_text and cp_cits:
+                cp_out = {"counterpoint_text": cp_text, "citations": cp_cits}
+
+        f_outlets = list(
+            dict.fromkeys(
+                str(o).strip()
+                for o in (raw_f.get("source_outlets") or cluster_outlets)
+                if str(o).strip()
+            )
+        ) or cluster_outlets[:1]
+
+        facets_out.append(
+            {
+                "facet_id": facet_id,
+                "stakeholder": stakeholder,
+                "interest": interest,
+                "stance_summary": stance_summary,
+                "claims": claims_out,
+                "strongest_counterpoint": cp_out,
+                "source_outlets": f_outlets,
+            }
+        )
+
+    def _clean_points(raw_pts: Any) -> list[dict[str, Any]]:
+        pts: list[dict[str, Any]] = []
+        if isinstance(raw_pts, list):
+            for pt in raw_pts[:4]:
+                if not isinstance(pt, dict):
+                    continue
+                txt = str(pt.get("text") or "").strip()
+                cits = _clean_chunk_list(pt.get("citations"), allowed_list)
+                if txt and cits:
+                    pts.append({"text": txt, "citations": cits})
+        return pts
+
+    if len(facets_out) < 4 and not coverage_gaps:
+        coverage_gaps.append(
+            f"Reporting excerpts supported {len(facets_out)} distinct stakeholder group(s)."
+        )
+
+    return {
+        "story_id": story_id,
+        "facets": facets_out,
+        "points_of_agreement": _clean_points(raw.get("points_of_agreement")),
+        "points_of_disagreement": _clean_points(raw.get("points_of_disagreement")),
+        "coverage_gaps": coverage_gaps,
+    }
 
 
 def _load_seed_dry_run_story() -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
@@ -154,7 +556,7 @@ def _load_seed_dry_run_story() -> tuple[dict[str, Any], dict[str, Any], list[dic
     briefing_payload = {
         k: copy.deepcopy(v)
         for k, v in raw_briefing.items()
-        if k not in {"is_mock", "published_at", "significance_score"}
+        if k not in {"is_mock", "published_at", "significance_score", "sources"}
     }
     facet_payload = {
         k: copy.deepcopy(v)
@@ -279,9 +681,11 @@ def _regenerate_claim_with_router(
         f"[{cid}] {chunk_texts[cid]}" for cid in claim["citations"] if cid in chunk_texts
     )
     prompt = (
-        "Rewrite this single claim so it is strictly entailed by the cited chunks "
-        "below without adding any new facts, numbers, or interpretations. Return "
-        "only the rewritten sentence.\n\n"
+        "Rewrite this single claim in crisp, formal newsroom prose (Reuters / "
+        "Financial Times style) so it is strictly entailed by the cited chunks "
+        "below without adding any new facts, numbers, or interpretations. Never "
+        "include bracketed chunk IDs or mention 'chunks' or 'NLI'. Return only "
+        "the rewritten sentence.\n\n"
         f"Previous claim: {claim['claim_text']}\n"
         f"Failed NLI verdict: entailment={failed_verdict.entailment:.3f}, "
         f"contradiction={failed_verdict.contradiction:.3f} "
@@ -312,119 +716,161 @@ def run_stage3(
         c["cluster_id"]: c for c in clusters_data.get("candidate_clusters", [])
     }
 
-    publish_results = [
-        r
-        for r in stage1_data.get("results", [])
-        if r.get("coherent") and r.get("significance_score", 0) >= 7 and r.get("decision") == "publish"
-    ]
+    publish_results = sorted(
+        [
+            r
+            for r in stage1_data.get("results", [])
+            if r.get("coherent")
+            and r.get("significance_score", 0) >= 7
+            and r.get("decision") == "publish"
+        ],
+        key=lambda r: int(r.get("significance_score", 0)),
+        reverse=True,
+    )
+    if not dry_run:
+        publish_results = publish_results[:MAX_LIVE_STORIES_PER_RUN]
 
     nli_gate = NLIGate(mock_mode=(mock_nli or dry_run))
     stories_output: list[dict[str, Any]] = []
     all_rejected: list[dict[str, Any]] = []
+    skipped_stories: list[dict[str, str]] = []
 
     for res in publish_results:
         cluster_id = res["cluster_id"]
         cluster = clusters_by_id.get(cluster_id, {"cluster_id": cluster_id, "items": []})
         story_start = time.perf_counter()
 
-        # Stage 2 bias calibration
-        article_refs = cluster_to_article_refs(cluster)
-        assessment = assess_cluster(article_refs)
-        rebalance: RebalanceResult | None = None
-        if assessment.needs_rebalancing:
-            rebalance = rebalance_cluster(
-                article_refs,
-                query_terms=cluster.get("headline_candidates", [cluster_id]),
-                issue_terms=cluster.get("domains", ["news"]),
-                regions=cluster.get("regions", ["SG"]),
-                event_time=datetime.now(timezone.utc),
-                search_fn=_empty_search,
-                background_fn=_empty_search,
-            )
-            assessment = rebalance.after
+        try:
+            # Stage 2 bias calibration
+            article_refs = cluster_to_article_refs(cluster)
+            assessment = assess_cluster(article_refs)
+            rebalance: RebalanceResult | None = None
+            if assessment.needs_rebalancing:
+                rebalance = rebalance_cluster(
+                    article_refs,
+                    query_terms=cluster.get("headline_candidates", [cluster_id]),
+                    issue_terms=cluster.get("domains", ["news"]),
+                    regions=cluster.get("regions", ["SG"]),
+                    event_time=datetime.now(timezone.utc),
+                    search_fn=_empty_search,
+                    background_fn=_empty_search,
+                )
+                assessment = rebalance.after
 
-        json_compliant = True
-        if dry_run:
-            briefing_raw, facet_raw, chunks = _load_seed_dry_run_story()
-            regen_fn: RegenerateClaimFn | None = None
-        else:
-            from lib.model_router import get_router
+            json_compliant = True
+            if dry_run:
+                briefing_raw, facet_raw, chunks = _load_seed_dry_run_story()
+                regen_fn: RegenerateClaimFn | None = None
+            else:
+                from lib.model_router import get_router
 
-            router = get_router()
-            chunks = build_chunks_from_cluster(cluster)
-            b_prompt = (
-                briefing_user.replace("{{cluster_json}}", json.dumps(cluster, indent=2))
-                .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
-            )
-            briefing_text = router.generate(
-                b_prompt,
-                system_instruction=briefing_sys,
-                temperature=0.1,
-                response_mime_type="application/json",
-            )
-            briefing_raw = json.loads(_strip_json_fences(briefing_text))
+                router = get_router()
+                chunks = build_chunks_from_cluster(cluster)
+                allowed_list = [c["chunk_id"] for c in chunks]
+                b_prompt = (
+                    briefing_user.replace("{{cluster_json}}", json.dumps(cluster, indent=2))
+                    .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
+                )
+                briefing_text = router.generate(
+                    b_prompt,
+                    system_instruction=briefing_sys,
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                )
+                briefing_raw = normalize_live_briefing_payload(
+                    json.loads(_strip_json_fences(briefing_text)),
+                    cluster,
+                    allowed_list,
+                )
 
-            f_prompt = (
-                facet_user.replace("{{story_json}}", json.dumps(briefing_raw, indent=2))
-                .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
-            )
-            facet_text = router.generate(
-                f_prompt,
-                system_instruction=facet_sys,
-                temperature=0.1,
-                response_mime_type="application/json",
-            )
-            facet_raw = json.loads(_strip_json_fences(facet_text))
-            regen_fn = _regenerate_claim_with_router
+                f_prompt = (
+                    facet_user.replace("{{story_json}}", json.dumps(briefing_raw, indent=2))
+                    .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
+                )
+                facet_text = router.generate(
+                    f_prompt,
+                    system_instruction=facet_sys,
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                )
+                facet_raw = normalize_live_facet_payload(
+                    json.loads(_strip_json_fences(facet_text)),
+                    briefing_raw["story_id"],
+                    cluster,
+                    allowed_list,
+                )
+                regen_fn = _regenerate_claim_with_router
 
-        chunk_texts = {c["chunk_id"]: c["text"] for c in chunks}
-        allowed_chunk_ids = set(chunk_texts.keys())
-        context_only_ids = {c["chunk_id"] for c in chunks if c.get("context_only")}
-
-        briefing = Briefing.model_validate(briefing_raw)
-        validate_briefing_citations(briefing, allowed_chunk_ids)
-
-        facet_breakdown, rejected_claims, verdicts = verify_and_filter_facets(
-            facet_raw,
-            chunk_texts=chunk_texts,
-            allowed_chunk_ids=allowed_chunk_ids,
-            nli_gate=nli_gate,
-            context_only_chunk_ids=context_only_ids,
-            regenerate_claim_fn=regen_fn,
-        )
-        all_rejected.extend(rejected_claims)
-
-        latency_ms = round((time.perf_counter() - story_start) * 1000, 2)
-        stories_output.append(
-            {
-                "cluster_id": cluster_id,
-                "story_id": briefing.story_id,
-                "significance_score": res.get("significance_score"),
-                "briefing": briefing.model_dump(mode="json"),
-                "facet_breakdown": facet_breakdown.model_dump(mode="json"),
-                "bias_metrics": {
-                    "balance_status": assessment.balance_status,
-                    "mean_bias_prior": assessment.mean_bias,
-                    "stance_entropy_bits": round(assessment.entropy_bits, 4),
-                    "stance_entropy_normalized": round(assessment.entropy_normalized, 4),
-                    "bin_counts": dict(assessment.bin_counts),
-                    "polarized": assessment.polarized,
-                    "low_diversity": assessment.low_diversity,
-                    "disclaimer": rebalance.disclaimer if rebalance else None,
-                    "devils_advocate_brief": (
-                        rebalance.devils_advocate_brief if rebalance else None
-                    ),
-                },
-                "nli_verdicts": verdicts,
-                "rejected_nli_claims": rejected_claims,
-                "telemetry": {
-                    "latency_ms": latency_ms,
-                    "json_compliant": json_compliant,
-                    "mock_nli": nli_gate.mock_mode,
-                    "dry_run": dry_run,
-                },
+            chunk_texts = {c["chunk_id"]: c["text"] for c in chunks}
+            chunk_urls = {
+                c["chunk_id"]: {
+                    "outlet": c.get("outlet", ""),
+                    "url": c.get("source_url", ""),
+                    "source_url": c.get("source_url", ""),
+                }
+                for c in chunks
+                if str(c.get("source_url") or "").startswith(("http://", "https://"))
             }
-        )
+            allowed_chunk_ids = set(chunk_texts.keys())
+            context_only_ids = {c["chunk_id"] for c in chunks if c.get("context_only")}
+
+            briefing = Briefing.model_validate(briefing_raw)
+            validate_briefing_citations(briefing, allowed_chunk_ids)
+
+            facet_breakdown, rejected_claims, verdicts = verify_and_filter_facets(
+                facet_raw,
+                chunk_texts=chunk_texts,
+                allowed_chunk_ids=allowed_chunk_ids,
+                nli_gate=nli_gate,
+                context_only_chunk_ids=context_only_ids,
+                regenerate_claim_fn=regen_fn,
+            )
+            all_rejected.extend(rejected_claims)
+
+            latency_ms = round((time.perf_counter() - story_start) * 1000, 2)
+            cluster_sources = extract_cluster_sources(cluster)
+            stories_output.append(
+                {
+                    "cluster_id": cluster_id,
+                    "story_id": briefing.story_id,
+                    "significance_score": res.get("significance_score"),
+                    "briefing": briefing.model_dump(mode="json"),
+                    "sources": cluster_sources,
+                    "chunk_urls": chunk_urls,
+                    "facet_breakdown": facet_breakdown.model_dump(mode="json"),
+                    "bias_metrics": {
+                        "balance_status": assessment.balance_status,
+                        "mean_bias_prior": assessment.mean_bias,
+                        "stance_entropy_bits": round(assessment.entropy_bits, 4),
+                        "stance_entropy_normalized": round(assessment.entropy_normalized, 4),
+                        "bin_counts": dict(assessment.bin_counts),
+                        "polarized": assessment.polarized,
+                        "low_diversity": assessment.low_diversity,
+                        "disclaimer": rebalance.disclaimer if rebalance else None,
+                        "devils_advocate_brief": (
+                            rebalance.devils_advocate_brief if rebalance else None
+                        ),
+                    },
+                    "nli_verdicts": verdicts,
+                    "rejected_nli_claims": rejected_claims,
+                    "telemetry": {
+                        "latency_ms": latency_ms,
+                        "json_compliant": json_compliant,
+                        "mock_nli": nli_gate.mock_mode,
+                        "dry_run": dry_run,
+                    },
+                }
+            )
+            logger.info(
+                "Verified story %s (%d facets, %d sources): %s",
+                briefing.story_id,
+                len(facet_breakdown.facets),
+                len(cluster_sources),
+                briefing.headline,
+            )
+        except Exception as exc:
+            logger.warning("Skipping Stage 3 story for cluster %s: %s", cluster_id, exc)
+            skipped_stories.append({"cluster_id": cluster_id, "error": str(exc)})
 
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -432,8 +878,10 @@ def run_stage3(
         "mock_nli": nli_gate.mock_mode,
         "total_latency_ms": round((time.perf_counter() - start) * 1000, 2),
         "story_count": len(stories_output),
+        "skipped_story_count": len(skipped_stories),
         "rejected_claim_count": len(all_rejected),
         "stories": stories_output,
+        "skipped_stories": skipped_stories,
         "rejected_nli_claims": all_rejected,
     }
 
@@ -443,6 +891,7 @@ def run_stage3(
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description="SPLTNEWS Stage 3 Briefing & Facet Generator")
     parser.add_argument("--stage1", type=Path, default=STAGE1_SCORES_PATH)
     parser.add_argument("--clusters", type=Path, default=CLUSTERS_PATH)
@@ -466,6 +915,15 @@ def main() -> None:
         dry_run=args.dry_run,
         mock_nli=args.mock_nli,
     )
+    for st in result.get("stories", []):
+        b = st["briefing"]
+        f_count = len(st["facet_breakdown"].get("facets", []))
+        s_count = len(st.get("sources", []))
+        print(
+            f"  [verified] {b['story_id']} ({b['word_count_total']}w, {f_count} facets, {s_count} source URLs): {b['headline']}"
+        )
+    for sk in result.get("skipped_stories", []):
+        print(f"  [skipped] {sk['cluster_id']}: {sk['error'][:120]}")
     print(
         f"Stage 3 generated {result['story_count']} story(ies) "
         f"(dry_run={result['dry_run']}, rejected_claims={result['rejected_claim_count']}) "

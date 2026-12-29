@@ -121,6 +121,48 @@ def build_upsert_records(stage3_payload: dict[str, Any]) -> dict[str, list[dict[
         sig_raw = story.get("significance_score")
         sig_score = int(round(float(sig_raw))) if sig_raw is not None else None
 
+        citations_payload = dict(briefing.get("citations", {}))
+        story_sources = story.get("sources") or briefing.get("sources") or []
+        chunk_urls_map: dict[str, dict[str, str]] = {}
+        raw_chunk_urls = story.get("chunk_urls")
+        if isinstance(raw_chunk_urls, dict):
+            for cid, entry in raw_chunk_urls.items():
+                if isinstance(entry, dict):
+                    u = str(entry.get("source_url") or entry.get("url") or "").strip()
+                    if u.startswith(("http://", "https://")):
+                        chunk_urls_map[str(cid)] = {
+                            "outlet": str(entry.get("outlet") or "").strip(),
+                            "url": u,
+                            "source_url": u,
+                        }
+
+        if isinstance(story_sources, list) and story_sources:
+            citations_payload["sources"] = story_sources
+            source_urls: dict[str, str] = {}
+            for src in story_sources:
+                if isinstance(src, dict):
+                    outlet_name = str(src.get("outlet") or "").strip()
+                    src_url = str(
+                        src.get("source_url") or src.get("url") or src.get("canonical_url") or ""
+                    ).strip()
+                    if (
+                        outlet_name
+                        and src_url.startswith(("http://", "https://"))
+                        and outlet_name not in source_urls
+                    ):
+                        source_urls[outlet_name] = src_url
+                    for cid in src.get("chunk_ids") or []:
+                        if src_url.startswith(("http://", "https://")) and str(cid) not in chunk_urls_map:
+                            chunk_urls_map[str(cid)] = {
+                                "outlet": outlet_name,
+                                "url": src_url,
+                                "source_url": src_url,
+                            }
+            if source_urls:
+                citations_payload["source_urls"] = source_urls
+        if chunk_urls_map:
+            citations_payload["chunk_urls"] = chunk_urls_map
+
         articles.append(
             {
                 "story_id": story_id,
@@ -136,7 +178,7 @@ def build_upsert_records(stage3_payload: dict[str, Any]) -> dict[str, list[dict[
                 "gen_z_implications": briefing.get("gen_z_implications"),
                 "gen_z_mechanism": briefing.get("gen_z_mechanism"),
                 "word_count_total": int(briefing.get("word_count_total", 0)),
-                "citations": briefing.get("citations", {}),
+                "citations": citations_payload,
                 "uncertainties": briefing.get("uncertainties", []),
                 "source_outlets": briefing.get("source_outlets", []),
                 "significance_score": sig_score,
@@ -158,6 +200,34 @@ def build_upsert_records(stage3_payload: dict[str, Any]) -> dict[str, list[dict[
         coverage_gaps = breakdown.get("coverage_gaps", [])
 
         for facet in breakdown.get("facets", []):
+            enriched_claims: list[dict[str, Any]] = []
+            for claim in facet.get("claims", []):
+                claim_copy = dict(claim)
+                c_urls = [
+                    chunk_urls_map[cid]["source_url"]
+                    for cid in (claim_copy.get("citations") or [])
+                    if cid in chunk_urls_map
+                ]
+                unique_c_urls = list(dict.fromkeys(c_urls))
+                if unique_c_urls:
+                    claim_copy["source_url"] = unique_c_urls[0]
+                    claim_copy["source_urls"] = unique_c_urls
+                enriched_claims.append(claim_copy)
+
+            raw_cp = facet.get("strongest_counterpoint")
+            enriched_cp: dict[str, Any] | None = None
+            if isinstance(raw_cp, dict):
+                enriched_cp = dict(raw_cp)
+                cp_urls = [
+                    chunk_urls_map[cid]["source_url"]
+                    for cid in (enriched_cp.get("citations") or [])
+                    if cid in chunk_urls_map
+                ]
+                unique_cp_urls = list(dict.fromkeys(cp_urls))
+                if unique_cp_urls:
+                    enriched_cp["source_url"] = unique_cp_urls[0]
+                    enriched_cp["source_urls"] = unique_cp_urls
+
             facets.append(
                 {
                     "story_id": story_id,
@@ -165,8 +235,8 @@ def build_upsert_records(stage3_payload: dict[str, Any]) -> dict[str, list[dict[
                     "stakeholder": facet["stakeholder"],
                     "interest": facet["interest"],
                     "stance_summary": facet["stance_summary"],
-                    "claims": facet.get("claims", []),
-                    "strongest_counterpoint": facet.get("strongest_counterpoint"),
+                    "claims": enriched_claims,
+                    "strongest_counterpoint": enriched_cp,
                     "source_outlets": facet.get("source_outlets", []),
                     "points_of_agreement": points_of_agreement,
                     "points_of_disagreement": points_of_disagreement,
@@ -304,10 +374,38 @@ def write_to_supabase(
             prefer="return=minimal",
         )
 
+    has_real_articles = any(
+        not str(r.get("story_id", "")).startswith(("mock_", "dryrun_"))
+        for r in records["articles"]
+    )
+    mock_cleaned = False
+    if has_real_articles:
+        try:
+            _postgrest_request(
+                supabase_url,
+                supabase_key,
+                "DELETE",
+                "facets?story_id=like.mock_*",
+                prefer="return=minimal",
+            )
+            _postgrest_request(
+                supabase_url,
+                supabase_key,
+                "DELETE",
+                "articles?story_id=like.mock_*",
+                prefer="return=minimal",
+            )
+            mock_cleaned = True
+        except Exception:
+            mock_cleaned = False
+
     return {
         "mode": "upserted",
         "counts": counts,
         "article_ids": list(story_to_article_id.values()),
+        "story_ids": list(story_to_article_id.keys()),
+        "headlines": [r["headline"] for r in records["articles"]],
+        "mock_rows_cleaned": mock_cleaned,
     }
 
 
@@ -324,6 +422,11 @@ def main() -> None:
     payload = json.loads(args.input.read_text(encoding="utf-8"))
     summary = write_to_supabase(payload, dry_run=args.dry_run)
     print(f"DB writer ({summary['mode']}): {summary['counts']}")
+    if summary.get("headlines"):
+        for idx, headline in enumerate(summary["headlines"], start=1):
+            print(f"  [{idx}] {headline}")
+    if summary.get("mock_rows_cleaned"):
+        print("  Cleaned stale mock_* sample rows from public.articles and public.facets.")
 
 
 if __name__ == "__main__":

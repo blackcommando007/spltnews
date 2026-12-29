@@ -159,3 +159,132 @@ def test_stage3_dry_run_end_to_end_and_db_writer_dry_run(
     summary = write_to_supabase(result, dry_run=True)
     assert summary["mode"] == "dry_run"
     assert summary["counts"]["articles"] == result["story_count"]
+
+
+def test_event_clustering_and_citation_source_url_preservation() -> None:
+    from pipeline.generate_stage3 import (
+        build_chunks_from_cluster,
+        extract_cluster_sources,
+        normalize_live_briefing_payload,
+    )
+    from pipeline.ingest import build_candidate_clusters, split_into_chunks
+
+    url_a = "https://www.bbc.com/news/articles/c1234567890o"
+    url_b = "https://www.politico.eu/article/eu-semiconductor-export-controls-review/"
+    url_noise = "https://www.ndtv.com/cricket/domestic-trophy-roundup-999999"
+
+    chunks_a = split_into_chunks(
+        "bbc_01",
+        "European Union ministers debate new semiconductor export controls",
+        "European Union trade ministers met in Brussels to review semiconductor export controls on advanced lithography equipment. Officials warned chip supply chains face tighter licensing rules next quarter.",
+        url_a,
+    )
+    chunks_b = split_into_chunks(
+        "politico_01",
+        "Brussels weighs tighter semiconductor export controls on lithography gear",
+        "Policymakers in Brussels are weighing semiconductor export controls targeting lithography tools across European Union suppliers. Industry groups urged harmonized licensing rules.",
+        url_b,
+    )
+    chunks_noise = split_into_chunks(
+        "ndtv_01",
+        "Domestic cricket final postponed after heavy monsoon rain in Mumbai",
+        "Organizers postponed the domestic cricket final in Mumbai after heavy monsoon rainfall waterlogged the outfield.",
+        url_noise,
+    )
+
+    items = [
+        {
+            "source_id": "bbc_01",
+            "outlet": "BBC News — World",
+            "region": "UK",
+            "bias_prior": -0.10,
+            "canonical_url": url_a,
+            "source_url": url_a,
+            "url": url_a,
+            "title": "European Union ministers debate new semiconductor export controls",
+            "summary": "European Union trade ministers met in Brussels to review semiconductor export controls on lithography equipment.",
+            "word_count": 320,
+            "published_at": "2026-12-29T10:00:00+00:00",
+            "domains": ["Geopolitics", "Technology"],
+            "chunk_ids": [c["chunk_id"] for c in chunks_a],
+            "chunks": chunks_a,
+        },
+        {
+            "source_id": "politico_01",
+            "outlet": "POLITICO Europe",
+            "region": "EU",
+            "bias_prior": -0.05,
+            "canonical_url": url_b,
+            "source_url": url_b,
+            "url": url_b,
+            "title": "Brussels weighs tighter semiconductor export controls on lithography gear",
+            "summary": "Policymakers in Brussels are weighing semiconductor export controls targeting lithography tools across European Union suppliers.",
+            "word_count": 340,
+            "published_at": "2026-12-29T10:20:00+00:00",
+            "domains": ["Geopolitics", "AI"],
+            "chunk_ids": [c["chunk_id"] for c in chunks_b],
+            "chunks": chunks_b,
+        },
+        {
+            "source_id": "ndtv_01",
+            "outlet": "NDTV",
+            "region": "IN",
+            "bias_prior": -0.20,
+            "canonical_url": url_noise,
+            "source_url": url_noise,
+            "url": url_noise,
+            "title": "Domestic cricket final postponed after heavy monsoon rain in Mumbai",
+            "summary": "Organizers postponed the domestic cricket final in Mumbai after heavy monsoon rainfall.",
+            "word_count": 280,
+            "published_at": "2026-12-29T11:00:00+00:00",
+            "domains": ["Sports"],
+            "chunk_ids": [c["chunk_id"] for c in chunks_noise],
+            "chunks": chunks_noise,
+        },
+    ]
+
+    clusters = build_candidate_clusters(items, use_embeddings=False)
+    assert len(clusters) == 1
+    cluster = clusters[0]
+    assert cluster["outlet_count"] == 2
+    assert not cluster["cluster_id"].startswith(("mock_", "dryrun_"))
+
+    extracted_sources = extract_cluster_sources(cluster)
+    assert {s["source_url"] for s in extracted_sources} == {url_a, url_b}
+
+    built_chunks = build_chunks_from_cluster(cluster)
+    allowed_ids = [c["chunk_id"] for c in built_chunks]
+    assert all(c["source_url"] in {url_a, url_b} for c in built_chunks)
+
+    # Verify LLM miscounted word_count_total & bracketed citation IDs are normalized cleanly
+    normalized = normalize_live_briefing_payload(
+        {
+            "story_id": "mock_should_be_replaced",
+            "headline": "EU weighs tighter export controls on semiconductor lithography tools",
+            "dek": "Trade ministers in Brussels are reviewing licensing rules for advanced chipmaking equipment.",
+            "domains": ["Geopolitics", "Technology"],
+            "regions": ["EU", "UK"],
+            "body": {
+                "what_happened": "European Union ministers met in Brussels to review export controls.",
+                "why_it_matters": "Tighter licensing rules affect chip supply chains and equipment makers.",
+                "what_happens_next": "Officials will review harmonized licensing proposals next quarter.",
+            },
+            "include_gen_z_implications": False,
+            "gen_z_implications": None,
+            "gen_z_mechanism": None,
+            "word_count_total": 999,
+            "citations": {
+                "what_happened": [f"[{allowed_ids[0]}]"],
+                "why_it_matters": ["politico_01"],
+                "what_happens_next": [],
+                "gen_z_implications": [],
+            },
+            "uncertainties": [],
+            "source_outlets": ["BBC News — World", "POLITICO Europe"],
+        },
+        cluster,
+        allowed_ids,
+    )
+    validated = Briefing.model_validate(normalized)
+    assert not validated.story_id.startswith("mock_")
+    assert validated.word_count_total == validated.computed_word_count

@@ -6,7 +6,7 @@ import { BriefingVisualHeader } from "@/components/BriefingVisualHeader";
 import {
   type Briefing,
   formatMechanismLabel,
-  getOutletUrl,
+  resolveStorySourceUrl,
 } from "@/lib/seed";
 import {
   matchesBriefingFilter,
@@ -363,15 +363,6 @@ export function FeedFilterBar({
                       </div>
                     )}
 
-                  {story.uncertainties.length > 0 && (
-                    <p className="mt-4 rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-950/60 dark:text-zinc-400">
-                      <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                        Open Uncertainty:
-                      </span>{" "}
-                      {story.uncertainties.join(" ")}
-                    </p>
-                  )}
-
                   {/* Footer: Source Attribution & Facets / Debate CTA */}
                   <footer className="mt-6 flex flex-col gap-3.5 border-t border-zinc-100 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
@@ -381,7 +372,7 @@ export function FeedFilterBar({
                       {story.source_outlets.map((outlet) => (
                         <a
                           key={outlet}
-                          href={getOutletUrl(outlet)}
+                          href={resolveStorySourceUrl(story, outlet)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-400 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-600 dark:hover:text-white"
@@ -400,9 +391,7 @@ export function FeedFilterBar({
                           : "border border-zinc-300 text-zinc-800 hover:border-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
                       }`}
                     >
-                      {hasFacets
-                        ? "Explore Facets & Debate →"
-                        : "Open Briefing & Debate →"}
+                      Read Angles &amp; Debate →
                     </Link>
                   </footer>
                 </div>

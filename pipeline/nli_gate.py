@@ -180,12 +180,16 @@ class NLIGate:
         premise = build_premise(citations, chunk_texts)
         ent, neutral, contra = self._score_pair(premise, claim_text)
 
+        ent_r = round(ent, 6)
+        contra_r = round(contra, 6)
+        neutral_r = max(0.0, min(round(neutral, 6), round(1.0 - ent_r - contra_r, 6)))
+
         return NLIVerdict(
             claim_id=claim_id,
             citations=list(citations),
-            entailment=round(ent, 6),
-            neutral=round(neutral, 6),
-            contradiction=round(contra, 6),
+            entailment=ent_r,
+            neutral=neutral_r,
+            contradiction=contra_r,
             attempt=attempt,
             model=self.model_name,
         )

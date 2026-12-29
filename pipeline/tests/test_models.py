@@ -23,7 +23,7 @@ from pipeline.score_stage1 import normalize_incoherent_payload, run_stage1
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SEED_PATH = REPO_ROOT / "data" / "seed_mock_data.json"
 
-BRIEFING_SEED_ONLY_KEYS = {"is_mock", "published_at", "significance_score"}
+BRIEFING_SEED_ONLY_KEYS = {"is_mock", "published_at", "significance_score", "sources"}
 FACET_SEED_ONLY_KEYS = {"is_mock", "source_chunks", "question"}
 
 

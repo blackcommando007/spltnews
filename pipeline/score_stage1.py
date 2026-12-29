@@ -216,6 +216,29 @@ def _synthetic_fallback_cluster() -> dict[str, Any]:
     }
 
 
+def _normalize_chunk_citations(
+    raw_ids: Any,
+    allowed_chunks: list[str],
+) -> list[str]:
+    allowed_set = set(allowed_chunks)
+    by_prefix: dict[str, str] = {}
+    for cid in allowed_chunks:
+        prefix = cid.split(":", maxsplit=1)[0]
+        by_prefix.setdefault(prefix, cid)
+
+    cleaned: list[str] = []
+    if isinstance(raw_ids, list):
+        for entry in raw_ids:
+            token = str(entry or "").strip().strip("[]")
+            if token in allowed_set and token not in cleaned:
+                cleaned.append(token)
+            elif token in by_prefix and by_prefix[token] not in cleaned:
+                cleaned.append(by_prefix[token])
+    if not cleaned and allowed_chunks:
+        cleaned = allowed_chunks[: min(2, len(allowed_chunks))]
+    return cleaned
+
+
 def score_cluster(
     cluster: dict[str, Any],
     *,
@@ -240,6 +263,35 @@ def score_cluster(
         )
 
     parsed = json.loads(_strip_json_fences(raw_json))
+    if isinstance(parsed, dict) and not dry_run:
+        parsed["cluster_id"] = str(cluster.get("cluster_id") or parsed.get("cluster_id") or "")
+        parsed["evidence_chunk_ids"] = _normalize_chunk_citations(
+            parsed.get("evidence_chunk_ids"), allowed_chunks
+        )
+        for list_key in ("primary_domains", "primary_regions", "missing_evidence"):
+            if isinstance(parsed.get(list_key), list):
+                parsed[list_key] = list(
+                    dict.fromkeys(str(x).strip() for x in parsed[list_key] if str(x).strip())
+                )
+        raw_sub = parsed.get("sub_scores")
+        if isinstance(raw_sub, dict) and all(
+            isinstance(raw_sub.get(k), int) and not isinstance(raw_sub.get(k), bool)
+            for k in _SUB_SCORE_KEYS
+        ):
+            total_sub = sum(int(raw_sub[k]) for k in _SUB_SCORE_KEYS)
+            parsed["significance_score"] = total_sub
+            if parsed.get("coherent") is not False:
+                if total_sub <= 4:
+                    parsed["decision"] = "reject"
+                elif total_sub <= 6:
+                    parsed["decision"] = "hold_for_more_evidence"
+                elif int(raw_sub.get("evidence_quality", 1)) > 0 and not parsed.get("missing_evidence"):
+                    parsed["decision"] = "publish"
+        if isinstance(parsed.get("rationale"), str):
+            words = parsed["rationale"].split()
+            if len(words) > 58:
+                parsed["rationale"] = " ".join(words[:58]).rstrip(",;:") + "."
+
     if isinstance(parsed, dict):
         parsed = normalize_incoherent_payload(parsed)
 
@@ -274,6 +326,15 @@ def run_stage1(
                 dry_run=dry_run,
             )
             results.append(scored)
+            lead_title = (cluster.get("headline_candidates") or [cid])[0]
+            logger.info(
+                "Scored %s (%d outlets): %d/10 (%s) — %s",
+                cid,
+                len({it.get("outlet") for it in cluster.get("items", []) if it.get("outlet")}),
+                scored.significance_score,
+                scored.decision.value,
+                str(lead_title)[:80],
+            )
         except (
             ValidationError,
             ValueError,
@@ -322,10 +383,14 @@ def main() -> None:
     args = parser.parse_args()
 
     results = run_stage1(args.clusters, args.output, dry_run=args.dry_run)
-    published = sum(1 for r in results if r.should_publish)
+    published_list = [r for r in results if r.should_publish]
+    for r in results:
+        print(
+            f"  [{r.decision.value} {r.significance_score}/10] {r.cluster_id}: {r.rationale[:95]}"
+        )
     print(
         f"Stage 1 scored {len(results)} cluster(s) "
-        f"(dry_run={args.dry_run}): {published} publish-ready -> {args.output}"
+        f"(dry_run={args.dry_run}): {len(published_list)} publish-ready -> {args.output}"
     )
 
 

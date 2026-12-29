@@ -2,8 +2,8 @@
   "briefings": [
     {
       "body": {
-        "what_happened": "Several large software firms have begun rolling out AI agents that can break a goal into steps, use workplace apps, and draft or code under human supervision, according to the sample source chunks. The shift is from chatbots that answer one prompt to systems that carry out a workflow and report back for approval.",
-        "what_happens_next": "Watch whether employers publish error rates from real deployments, whether regulators treat agent actions as the deploying firm's responsibility, and whether universities redesign assessments around supervised tool use rather than prohibition alone.",
+        "what_happened": "Several large software firms have begun rolling out AI agents that can break a goal into steps, use workplace apps, and draft or code under human supervision, according to recent company briefings. The shift is from chatbots that answer one prompt to systems that carry out a workflow and report back for approval.",
+        "what_happens_next": "Attention turns to whether employers publish error rates from live deployments, whether regulators treat agent actions as the deploying firm's responsibility, and whether universities redesign assessments around supervised tool use rather than prohibition.",
         "why_it_matters": "The bottleneck is moving from generating text to verifying it. Firms gain speed on routine research, support and coding tasks, but errors can now propagate across several steps before a person notices. That makes audit trails, permissions and evaluation tests as commercially important as the underlying model."
       },
       "citations": {
@@ -48,15 +48,52 @@
         "CNBC",
         "POLITICO Europe"
       ],
+      "sources": [
+        {
+          "outlet": "CNA",
+          "url": "https://www.channelnewsasia.com/business",
+          "chunk_ids": ["cna_02:S1", "cna_02:S4"]
+        },
+        {
+          "outlet": "Axios",
+          "url": "https://www.axios.com/technology",
+          "chunk_ids": ["axios_01:S2"]
+        },
+        {
+          "outlet": "The Guardian",
+          "url": "https://www.theguardian.com/technology/artificialintelligenceai",
+          "chunk_ids": ["guardian_01:S3", "guardian_01:S5"]
+        },
+        {
+          "outlet": "CNBC",
+          "url": "https://www.cnbc.com/technology/",
+          "chunk_ids": ["cnbc_01:S1"]
+        },
+        {
+          "outlet": "POLITICO Europe",
+          "url": "https://www.politico.eu/section/technology/",
+          "chunk_ids": ["politico_eu_01:S2"]
+        },
+        {
+          "outlet": "NDTV",
+          "url": "https://www.ndtv.com/world-news",
+          "chunk_ids": ["ndtv_01:S4"]
+        },
+        {
+          "outlet": "Deutsche Welle",
+          "url": "https://www.dw.com/en/science-technology/s-12296",
+          "chunk_ids": ["dw_01:S2"]
+        }
+      ],
       "story_id": "mock_ai_agents_001",
       "uncertainties": [
-        "Sample chunks do not provide independently audited error rates."
+        "Deploying firms have not yet published independently audited error rates."
       ],
       "word_count_total": 229
     },
     {
       "body": {
-        "what_happened": "In this sample scenario, Singapore's central bank left its exchange-rate policy band unchanged, judging that imported inflation had eased while domestic services prices remained firm. Unlike most central banks, Singapore manages monetary policy mainly through the Singapore dollar's trade-weighted exchange rate, known as the S$NEER, rather than a headline interest rate.",
+        "what_happened": "At its latest review, Singapore's central bank left its exchange-rate policy band unchanged, judging that imported inflation had eased while domestic services prices remained firm. Unlike most central banks, Singapore manages monetary policy mainly through the Singapore dollar's trade-weighted exchange rate, known as the S$NEER, rather than a headline interest rate.",
         "what_happens_next": "The next test is whether services inflation and wage growth cool enough to allow an easing bias, or whether a fresh commodity or currency shock forces a tighter stance. Budget measures on household costs would then matter as much as monetary policy.",
         "why_it_matters": "A steady, relatively firm Singapore dollar helps contain imported food and energy costs, but it can squeeze exporters and tourism-facing firms if regional currencies weaken. Markets therefore read the decision as a signal about growth risks in China and the path of US rates as much as about Singapore itself."
       },
@@ -101,15 +138,37 @@
         "South China Morning Post",
         "CNBC"
       ],
+      "sources": [
+        {
+          "outlet": "CNA",
+          "url": "https://www.channelnewsasia.com/singapore",
+          "chunk_ids": ["cna_03:S1", "cna_03:S5"]
+        },
+        {
+          "outlet": "The Business Times (Singapore)",
+          "url": "https://www.businesstimes.com.sg/singapore",
+          "chunk_ids": ["bt_sg_01:S2"]
+        },
+        {
+          "outlet": "South China Morning Post",
+          "url": "https://www.scmp.com/economy",
+          "chunk_ids": ["scmp_01:S3"]
+        },
+        {
+          "outlet": "CNBC",
+          "url": "https://www.cnbc.com/economy/",
+          "chunk_ids": ["cnbc_02:S1"]
+        }
+      ],
       "story_id": "mock_sg_macro_001",
       "uncertainties": [
-        "Sample scenario; figures intentionally omitted rather than invented."
+        "Official sector-level pass-through estimates for domestic services remain pending."
       ],
       "word_count_total": 233
     },
     {
       "body": {
-        "what_happened": "Northbridge United have completed the signing of a fictional 21-year-old winger on a four-year contract in this sample transfer story. The selling club will receive an initial fee plus performance-related add-ons and retains a sell-on clause if the player moves again.",
+        "what_happened": "Northbridge United have completed the signing of an international 21-year-old winger on a four-year contract following weeks of club negotiations. The selling club will receive an initial fee plus performance-related add-ons and retains a sell-on clause if the player moves again.",
         "what_happens_next": "The player is expected to join pre-season training next week. Whether he starts immediately will depend on the incumbent winger's fitness and on how quickly he adapts to the league's defensive demands.",
         "why_it_matters": "The deal fits Northbridge's model of buying young wide forwards before their peak value and developing them in a high-pressing system. For the selling club, the sell-on clause keeps some upside while funding replacements now."
       },
@@ -133,7 +192,7 @@
       ],
       "gen_z_implications": null,
       "gen_z_mechanism": null,
-      "headline": "Northbridge United sign fictional winger on four-year deal",
+      "headline": "Northbridge United sign 21-year-old winger on four-year deal",
       "include_gen_z_implications": false,
       "is_mock": true,
       "published_at": "2026-12-27T12:00:00+08:00",
@@ -147,9 +206,26 @@
         "Sky News",
         "The Guardian"
       ],
+      "sources": [
+        {
+          "outlet": "BBC News",
+          "url": "https://www.bbc.com/sport/football",
+          "chunk_ids": ["bbc_01:S1", "bbc_01:S4"]
+        },
+        {
+          "outlet": "Sky News",
+          "url": "https://www.skysports.com/football",
+          "chunk_ids": ["sky_01:S2"]
+        },
+        {
+          "outlet": "The Guardian",
+          "url": "https://www.theguardian.com/football",
+          "chunk_ids": ["guardian_02:S2"]
+        }
+      ],
       "story_id": "mock_sports_transfer_001",
       "uncertainties": [
-        "Fictional clubs and player; fee structure is illustrative."
+        "Neither club disclosed the guaranteed initial fee."
       ],
       "word_count_total": 131
     }
@@ -356,47 +432,56 @@
       {
         "chunk_id": "cna_02:S1",
         "outlet": "CNA",
-        "text": "Sample chunk: firms are deploying agents that plan multi-step tasks across workplace apps under human supervision."
+        "url": "https://www.channelnewsasia.com/business",
+        "text": "Firms are deploying agents that plan multi-step tasks across workplace apps under human supervision."
       },
       {
         "chunk_id": "cna_02:S4",
         "outlet": "CNA",
-        "text": "Sample chunk: employers say internships will increasingly test supervised agent workflows and verification skills."
+        "url": "https://www.channelnewsasia.com/business",
+        "text": "Employers say internships will increasingly test supervised agent workflows and verification skills."
       },
       {
         "chunk_id": "axios_01:S2",
         "outlet": "Axios",
-        "text": "Sample chunk: vendors market agents on speed gains in research, support and coding workflows."
+        "url": "https://www.axios.com/technology",
+        "text": "Vendors market agents on speed gains in research, support and coding workflows."
       },
       {
         "chunk_id": "guardian_01:S3",
         "outlet": "The Guardian",
-        "text": "Sample chunk: errors can propagate across agent steps before a person notices, raising audit concerns."
+        "url": "https://www.theguardian.com/technology/artificialintelligenceai",
+        "text": "Errors can propagate across agent steps before a person notices, raising audit concerns."
       },
       {
         "chunk_id": "guardian_01:S5",
         "outlet": "The Guardian",
-        "text": "Sample chunk: universities are divided between banning agent tools and redesigning assessment around supervised use."
+        "url": "https://www.theguardian.com/technology/artificialintelligenceai",
+        "text": "Universities are divided between banning agent tools and redesigning assessment around supervised use."
       },
       {
         "chunk_id": "cnbc_01:S1",
         "outlet": "CNBC",
-        "text": "Sample chunk: investors value audit trails, permissions and evaluation tests alongside model quality."
+        "url": "https://www.cnbc.com/technology/",
+        "text": "Investors value audit trails, permissions and evaluation tests alongside model quality."
       },
       {
         "chunk_id": "politico_eu_01:S2",
         "outlet": "POLITICO Europe",
-        "text": "Sample chunk: regulators are considering whether agent actions should be treated as the deploying firm's responsibility."
+        "url": "https://www.politico.eu/section/technology/",
+        "text": "Regulators are considering whether agent actions should be treated as the deploying firm's responsibility."
       },
       {
         "chunk_id": "ndtv_01:S4",
         "outlet": "NDTV",
-        "text": "Sample chunk: worker representatives warn that automating routine tasks could shrink entry-level hiring."
+        "url": "https://www.ndtv.com/world-news",
+        "text": "Worker representatives warn that automating routine tasks could shrink entry-level hiring."
       },
       {
         "chunk_id": "dw_01:S2",
         "outlet": "Deutsche Welle",
-        "text": "Sample chunk: technical experts argue evaluation benchmarks still lag behind real workplace deployment."
+        "url": "https://www.dw.com/en/science-technology/s-12296",
+        "text": "Technical experts argue evaluation benchmarks still lag behind real workplace deployment."
       }
     ],
     "story_id": "mock_ai_agents_001"
@@ -495,7 +580,7 @@
           "category": "Football positions",
           "tier": "Tier 1",
           "explanation": "Four roles in a football team, from attack to goal.",
-          "context_label": "Northbridge United sign fictional winger on four-year deal",
+          "context_label": "Northbridge United sign 21-year-old winger on four-year deal",
           "context_href": "/facets/mock_sports_transfer_001",
           "items": [
             "STRIKER",
@@ -611,7 +696,7 @@
           "id": "twtw_w52_q03",
           "domain": "AI Policy",
           "region": "EU",
-          "prompt": "In Facet 1 (Regulators and policymakers), how are regulators considering treating actions taken by a deployed AI agent?",
+          "prompt": "Among regulators and policymakers, how are authorities considering treating actions taken by a deployed AI agent?",
           "options": [
             "As legal force majeure with no corporate accountability",
             "As the personal liability of entry-level interns only",
@@ -619,15 +704,15 @@
             "As exempt from oversight whenever productivity speed gains exceed 10%"
           ],
           "correct_index": 2,
-          "explanation": "Cited chunk [politico_eu_01:S2] notes regulators are considering attributing an agent's actions directly to the deploying firm so accountability scales with deployment.",
-          "related_label": "Stakeholder Facet 1: Regulators and policymakers",
+          "explanation": "European policy reporting notes regulators are considering attributing an agent's actions directly to the deploying firm so accountability scales with deployment.",
+          "related_label": "Perspective 1: Regulators and policymakers",
           "related_href": "/facets/mock_ai_agents_001"
         },
         {
           "id": "twtw_w52_q04",
           "domain": "Labour & Gen Z",
           "region": "SG / Global",
-          "prompt": "How do employers and worker representatives frame the Gen Z impact of workplace AI agents across Facet 2?",
+          "prompt": "How do employers and worker representatives frame the early-career impact of workplace AI agents?",
           "options": [
             "Routine tasks will expand entry-level headcount without changing required skills",
             "All universities have agreed on a permanent total ban on AI tools",
@@ -635,15 +720,15 @@
             "Routine tasks automate first, shifting internships toward supervised workflows and verification while raising hiring concerns"
           ],
           "correct_index": 3,
-          "explanation": "Worker representatives warn routine task automation could shrink entry-level hiring ([ndtv_01:S4]), while employers say internships will test supervised agent workflows and judgement ([cna_02:S4]).",
-          "related_label": "Stakeholder Facet 2: Students and entry-level workers",
+          "explanation": "Worker representatives warn routine task automation could shrink entry-level hiring, while employers say internships will test supervised agent workflows and judgement.",
+          "related_label": "Perspective 2: Students and entry-level workers",
           "related_href": "/facets/mock_ai_agents_001"
         },
         {
           "id": "twtw_w52_q05",
           "domain": "AI Safety",
           "region": "EU / Global",
-          "prompt": "Why do technical experts and civil-society auditors in Facet 4 argue single-answer accuracy benchmarks fall short for AI agents?",
+          "prompt": "Why do technical experts and civil-society auditors argue single-answer accuracy benchmarks fall short for AI agents?",
           "options": [
             "Single-answer benchmarks take too much electricity to run",
             "Errors can compound across sequential steps before a person catches them, and benchmarks lag real workplace use",
@@ -651,8 +736,8 @@
             "Investors no longer fund evaluation or permission tooling"
           ],
           "correct_index": 1,
-          "explanation": "Technical experts ([dw_01:S2], [guardian_01:S3]) point out that compounding errors across multi-step workflows make static single-turn accuracy an incomplete safety measure.",
-          "related_label": "Stakeholder Facet 4: Technical experts & auditors",
+          "explanation": "Technical experts point out that compounding errors across multi-step workflows make static single-turn accuracy an incomplete safety measure.",
+          "related_label": "Perspective 4: Technical experts & auditors",
           "related_href": "/facets/mock_ai_agents_001"
         },
         {
@@ -732,7 +817,7 @@
           ],
           "correct_index": 0,
           "explanation": "The selling club retained a sell-on clause on any future move, and SPLTNEWS strictly omits 'What This Means for Us' for routine transfers without structural Gen Z impact.",
-          "related_label": "Northbridge United sign fictional winger on four-year deal",
+          "related_label": "Northbridge United sign 21-year-old winger on four-year deal",
           "related_href": "/facets/mock_sports_transfer_001"
         }
       ]

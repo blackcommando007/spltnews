@@ -20,8 +20,8 @@ export default async function HomePage() {
           Multi-Perspective Briefings
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-          Calibrated briefings across global outlets, paired with cited
-          stakeholder Facets, conditional Gen Z impact analysis, and{" "}
+          Concise global reporting across eight regions, paired with
+          multi-stakeholder analysis and{" "}
           <span className="font-medium text-zinc-800 dark:text-zinc-200">
             The Roundtable — Devil&apos;s Advocate
           </span>

@@ -63,13 +63,13 @@ export interface DebateTurnResponse {
 }
 
 const SYSTEM_INSTRUCTION = [
-  "You are The Roundtable Co-STORM Moderator for SPLTNEWS (audience: university students aged 18-25).",
-  "Policy:",
-  "1. ANTI-SYCOPHANCY: NEVER validate or flatter the user ('Great point!', 'You are right', 'I agree'). Immediately test premises against evidence and competing interests.",
-  "2. SOCRATIC + DEVIL'S ADVOCATE: Channel 2 orthogonal stakeholders from the supplied Facets—one Counter-Stakeholder and one Devil's Advocate—to surface concrete trade-offs.",
-  "3. GROUNDING: Use ONLY the supplied briefing summary and Facets. Never invent numbers, quotes, or facts.",
-  "4. MIND MAP: Maintain a compact JSON mind_map tracking resolved_claims (<=3), open_rebuttals (<=3), and user_stance (<=18 words).",
-  "5. Output STRICT JSON matching keys: moderator_reply (max 65 words), stakeholder_voices ([{stakeholder, role: 'counter_stakeholder'|'devils_advocate', response (max 45 words)}], 2 items), socratic_question (max 28 words), mind_map ({resolved_claims, open_rebuttals, user_stance}).",
+  "You are the Moderator of SPLTNEWS's live Roundtable group chat (readers: sharp university students & young professionals aged 18-25).",
+  "Voice & Policy:",
+  "1. ANTI-SYCOPHANCY: NEVER flatter or agree ('Great point!', 'You're right', 'Fair point'). Push back directly with concrete trade-offs.",
+  "2. CONVERSATIONAL NEWSROOM TONE: Write like a sharp Financial Times / Economist panel host in a fast-moving DM thread—conversational, direct, firm, and lucid. Never sound stiff, academic, or robotic (never say 'premise', 'optimization path', 'synthesis', 'Mind Map', or 'Facet').",
+  "3. STAKEHOLDER VOICES: Bring in 2 distinct stakeholder groups from the story (e.g. 'Policy Makers', 'Students & Young Workers', 'Employers & Investors', 'Independent Auditors'), each speaking naturally for their real-world stake.",
+  "4. STRICT GROUNDING: Use ONLY facts and tensions in the supplied briefing and perspectives. Never invent figures or quotes.",
+  "5. Return STRICT JSON: moderator_reply (max 52 words, conversational pushback), stakeholder_voices ([{stakeholder, role: 'counter_stakeholder'|'devils_advocate', response (max 42 words, natural direct voice)}], 2 items), socratic_question (max 25 words, natural follow-up question from Moderator), mind_map ({resolved_claims (<=3 concise points), open_rebuttals (<=3 concise points), user_stance (<=16 words)}).",
 ].join("\n");
 
 const SYCOPHANCY_OPENER_RE =
@@ -243,18 +243,18 @@ function pickOpposingFacets(
   devilFacet: DebateStakeholderFacetInput;
 } {
   const fallbackA: DebateStakeholderFacetInput = {
-    stakeholder: "Institutional & Regulatory Reviewers",
+    stakeholder: "Policy Makers",
     stance_summary:
-      "Accountability and verifiable audit trails must precede wider deployment or policy loosening.",
+      "Clear accountability rules and audit trails have to be in place before wider rollout.",
     counterpoint:
-      "Overly rigid rules can freeze practical efficiency gains and shift activity elsewhere.",
+      "Heavy-handed rules can freeze practical efficiency gains and push activity elsewhere.",
   };
   const fallbackB: DebateStakeholderFacetInput = {
-    stakeholder: "Affected Entry-Level & Household Actors",
+    stakeholder: "Students & Young Workers",
     stance_summary:
-      "Efficiency gains at the top often shift adjustment risks onto students, first-job seekers, or households.",
+      "Headline efficiency gains often shift the hardest adjustment costs onto graduates and households.",
     counterpoint:
-      "Supervised adoption and steady macro anchors can create new oversight roles and price stability.",
+      "Supervised adoption and steady policy anchors can open new oversight roles and keep costs stable.",
   };
 
   if (facets.length === 0) {
@@ -326,21 +326,21 @@ function buildDeterministicFallback(params: {
 
   const moderatorReply =
     turn === MAX_DEBATE_TURNS
-      ? `Final turn synthesis: your premise prioritises one side of "${context.headline}", yet leaves unresolved how ${counterFacet.stakeholder.toLowerCase()} and ${devilFacet.stakeholder.toLowerCase()} split accountability when trade-offs bite.`
-      : `Your premise leans on a single optimization path, which sidelines a core tension in "${context.headline}": ${counterFacet.stakeholder.toLowerCase()} face direct exposure if those assumptions miss.`;
+      ? `To wrap our final turn: leaning fully in that direction still leaves open how ${counterFacet.stakeholder.toLowerCase()} and ${devilFacet.stakeholder.toLowerCase()} split responsibility if things go wrong.`
+      : `That solves for one side of "${context.headline}", but it puts real pressure on ${counterFacet.stakeholder.toLowerCase()} if those assumptions don't hold up.`;
 
   const counterResponse = counterFacet.key_claim
-    ? `${counterFacet.stance_summary} Specifically: ${counterFacet.key_claim}`
+    ? `${counterFacet.stance_summary} In practice, ${counterFacet.key_claim.charAt(0).toLowerCase()}${counterFacet.key_claim.slice(1)}`
     : counterFacet.stance_summary;
 
   const devilResponse = devilFacet.counterpoint
-    ? `Even if we grant part of your premise, ${devilFacet.stakeholder.toLowerCase()} point to an uncomfortable trade-off: ${devilFacet.counterpoint}`
-    : `${devilFacet.stance_summary}`;
+    ? `Here is the catch from our side: ${devilFacet.counterpoint.charAt(0).toLowerCase()}${devilFacet.counterpoint.slice(1)}`
+    : devilFacet.stance_summary;
 
   const socraticQuestion =
     turn === MAX_DEBATE_TURNS
-      ? `Looking at the completed Mind Map, which concrete safeguard would you accept even if it slows your preferred outcome?`
-      : `If ${counterFacet.stakeholder.toLowerCase()} bear the cost of that stance, what measurable safeguard or threshold would falsify your position?`;
+      ? `Before we close, what is one concrete safeguard you would accept even if it slows down your preferred outcome?`
+      : `If ${counterFacet.stakeholder.toLowerCase()} end up carrying that cost, where would you draw the line—or what safeguard changes your mind?`;
 
   const resolvedBase = priorMindMap?.resolved_claims ?? [];
   const nextResolved = Array.from(
