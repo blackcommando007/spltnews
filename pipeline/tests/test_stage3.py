@@ -149,8 +149,11 @@ def test_stage3_dry_run_end_to_end_and_db_writer_dry_run(
         assert "latency_ms" in story["telemetry"]
 
     records = build_upsert_records(result)
+    expected_facets = sum(
+        len(s["facet_breakdown"]["facets"]) for s in result["stories"]
+    )
     assert len(records["articles"]) == result["story_count"]
-    assert len(records["facets"]) == result["story_count"]
+    assert len(records["facets"]) == expected_facets
     assert len(records["eval_logs"]) == result["story_count"]
 
     summary = write_to_supabase(result, dry_run=True)

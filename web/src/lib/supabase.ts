@@ -8,15 +8,18 @@
  *   `Cache-Control: s-maxage=21600, stale-while-revalidate=86400` so traffic
  *   hits Vercel's 100 GB Fast Data Transfer CDN instead of the 10 GB Fast
  *   Origin Transfer cap.
- * - Gracefully fall back to `data/seed_mock_data.json` when
+ * - Supports both modern `sb_publishable_*` keys and legacy 3-part JWT anon keys.
+ * - Gracefully falls back to `data/seed_mock_data.json` when
  *   `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are absent
- *   or when Supabase has zero rows on Day 0.
+ *   or when Supabase returns zero rows.
  */
 
 import {
   type Briefing,
+  type BriefingBody,
   type BriefingCitations,
   type FacetBreakdown,
+  type FacetClaim,
   type FacetItem,
   getBriefingById,
   getBriefings,
@@ -26,63 +29,76 @@ import {
 export const ISR_REVALIDATE_SECONDS = 21600;
 
 export const ARTICLE_FEED_COLUMNS = [
-  "id",
-  "url_hash",
-  "title",
-  "source_name",
-  "region",
-  "domain",
-  "bias_prior",
-  "summary",
-  "genz_implications",
-  "word_count",
-  "significance_score",
-  "stance_entropy",
+  "story_id",
+  "headline",
+  "dek",
+  "domains",
+  "regions",
   "tags",
-  "citations",
-  "published_at",
-] as const;
-
-export const FACET_DETAIL_COLUMNS = [
-  "id",
-  "article_id",
-  "title",
   "body",
-  "stakeholders",
-  "stance_entropy",
-  "mean_bias",
-  "tags",
+  "include_gen_z_implications",
+  "gen_z_implications",
+  "gen_z_mechanism",
+  "word_count_total",
+  "citations",
+  "uncertainties",
+  "source_outlets",
+  "significance_score",
+  "balance_status",
+  "published_at",
   "created_at",
 ] as const;
 
+export const FACET_DETAIL_COLUMNS = [
+  "story_id",
+  "facet_id",
+  "stakeholder",
+  "interest",
+  "stance_summary",
+  "claims",
+  "strongest_counterpoint",
+  "source_outlets",
+  "points_of_agreement",
+  "points_of_disagreement",
+  "coverage_gaps",
+] as const;
+
 interface ArticleRow {
-  id: string;
-  url_hash: string;
-  title: string;
-  source_name: string;
-  region: string;
-  domain: string;
-  bias_prior: number | null;
-  summary: string | null;
-  genz_implications: string | null;
-  word_count: number | null;
+  story_id: string;
+  headline: string;
+  dek: string | null;
+  domains: string[];
+  regions: string[];
+  tags: string[];
+  body: BriefingBody;
+  include_gen_z_implications: boolean;
+  gen_z_implications: string | null;
+  gen_z_mechanism: string | null;
+  word_count_total: number;
+  citations: BriefingCitations;
+  uncertainties: string[];
+  source_outlets: string[];
   significance_score: number | null;
-  stance_entropy: number | null;
-  tags: string[] | null;
-  citations: BriefingCitations | null;
+  balance_status: string | null;
   published_at: string | null;
+  created_at: string;
 }
 
 interface FacetRow {
-  id: string;
-  article_id: string | null;
-  title: string;
-  body: string;
-  stakeholders: FacetItem[] | null;
-  stance_entropy: number | null;
-  mean_bias: number | null;
-  tags: string[] | null;
-  created_at: string;
+  story_id: string;
+  facet_id: string;
+  stakeholder: string;
+  interest: string;
+  stance_summary: string;
+  claims: FacetClaim[];
+  strongest_counterpoint: {
+    counterpoint_text: string;
+    citations: string[];
+  } | null;
+  source_outlets: string[];
+  points_of_agreement: { text: string; citations: string[] }[] | null;
+  points_of_disagreement: { text: string; citations: string[] }[] | null;
+  coverage_gaps: string[] | null;
 }
 
 export function buildFeedSelectQuery(): string {
@@ -107,17 +123,26 @@ function getSupabaseConfig(): { url: string; anonKey: string } | null {
   return { url: url.replace(/\/+$/, ""), anonKey };
 }
 
+function buildRestHeaders(anonKey: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    apikey: anonKey,
+    Accept: "application/json",
+  };
+  // Opaque `sb_publishable_*` keys are exchanged by Supabase's API gateway via
+  // `apikey`; legacy 3-part JWT keys also expect `Authorization: Bearer <jwt>`.
+  if (anonKey.split(".").length === 3 && !anonKey.startsWith("sb_")) {
+    headers.Authorization = `Bearer ${anonKey}`;
+  }
+  return headers;
+}
+
 async function supabaseGet<T>(pathAndQuery: string): Promise<T | null> {
   const cfg = getSupabaseConfig();
   if (!cfg) return null;
 
   try {
     const res = await fetch(`${cfg.url}/rest/v1/${pathAndQuery}`, {
-      headers: {
-        apikey: cfg.anonKey,
-        Authorization: `Bearer ${cfg.anonKey}`,
-        Accept: "application/json",
-      },
+      headers: buildRestHeaders(cfg.anonKey),
       next: { revalidate: ISR_REVALIDATE_SECONDS },
     });
     if (!res.ok) return null;
@@ -127,82 +152,66 @@ async function supabaseGet<T>(pathAndQuery: string): Promise<T | null> {
   }
 }
 
-function splitSummaryParagraphs(summary: string | null): {
-  what_happened: string;
-  why_it_matters: string;
-  what_happens_next: string;
-} {
-  const parts = (summary ?? "")
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  return {
-    what_happened: parts[0] ?? "Summary pending verification.",
-    why_it_matters: parts[1] ?? parts[0] ?? "",
-    what_happens_next: parts[2] ?? "Monitoring follow-up reporting across regions.",
-  };
-}
-
-function firstSentence(text: string): string {
-  const match = text.match(/^[^.!?]+[.!?]/);
-  return match ? match[0].trim() : text.slice(0, 140);
-}
-
 function mapArticleRowToBriefing(row: ArticleRow): Briefing {
-  const body = splitSummaryParagraphs(row.summary);
-  const outlets = row.source_name
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const includeGenZ = Boolean(row.genz_implications && row.genz_implications.trim());
-
   return {
-    story_id: row.id,
-    headline: row.title,
-    dek: firstSentence(body.why_it_matters || body.what_happened),
-    domains: [row.domain],
-    regions: [row.region],
-    body,
-    include_gen_z_implications: includeGenZ,
-    gen_z_implications: includeGenZ ? row.genz_implications : null,
-    gen_z_mechanism: null,
-    word_count_total: row.word_count ?? 0,
+    story_id: row.story_id,
+    headline: row.headline,
+    dek: row.dek ?? "",
+    domains: row.domains ?? [],
+    regions: row.regions ?? [],
+    body: row.body ?? {
+      what_happened: "",
+      why_it_matters: "",
+      what_happens_next: "",
+    },
+    include_gen_z_implications: Boolean(row.include_gen_z_implications),
+    gen_z_implications: row.include_gen_z_implications
+      ? row.gen_z_implications
+      : null,
+    gen_z_mechanism: row.include_gen_z_implications ? row.gen_z_mechanism : null,
+    word_count_total: row.word_count_total ?? 0,
     citations: row.citations ?? {
       what_happened: [],
       why_it_matters: [],
       what_happens_next: [],
       gen_z_implications: [],
     },
-    uncertainties: [],
-    source_outlets: outlets.length > 0 ? outlets : ["SPLTNEWS Cluster"],
+    uncertainties: row.uncertainties ?? [],
+    source_outlets: row.source_outlets ?? [],
     significance_score: row.significance_score ?? 7,
-    published_at: row.published_at ?? new Date().toISOString(),
+    published_at: row.published_at ?? row.created_at ?? new Date().toISOString(),
     is_mock: false,
   };
 }
 
-function mapFacetRowToBreakdown(
+function mapFacetRowsToBreakdown(
   storyId: string,
-  row: FacetRow
+  headline: string,
+  rows: FacetRow[]
 ): FacetBreakdown {
-  let parsedBody: Partial<FacetBreakdown> = {};
-  try {
-    parsedBody = JSON.parse(row.body) as Partial<FacetBreakdown>;
-  } catch {
-    parsedBody = {};
-  }
+  const facets: FacetItem[] = rows.map((r) => ({
+    facet_id: r.facet_id,
+    stakeholder: r.stakeholder,
+    interest: r.interest,
+    stance_summary: r.stance_summary,
+    claims: r.claims ?? [],
+    strongest_counterpoint: r.strongest_counterpoint ?? null,
+    source_outlets: r.source_outlets ?? [],
+  }));
+
+  const first = rows[0];
+  const seedMatch = getFacetBreakdown(storyId);
 
   return {
     story_id: storyId,
     question:
-      parsedBody.question ??
-      `How do stakeholders weigh the trade-offs around "${row.title}"?`,
-    facets: row.stakeholders ?? parsedBody.facets ?? [],
-    points_of_agreement: parsedBody.points_of_agreement ?? [],
-    points_of_disagreement: parsedBody.points_of_disagreement ?? [],
-    coverage_gaps: parsedBody.coverage_gaps ?? [],
-    source_chunks: parsedBody.source_chunks ?? [],
+      seedMatch?.question ??
+      `Who gains, who bears the risk, and how do stakeholders weigh "${headline}"?`,
+    facets,
+    points_of_agreement: first?.points_of_agreement ?? [],
+    points_of_disagreement: first?.points_of_disagreement ?? [],
+    coverage_gaps: first?.coverage_gaps ?? [],
+    source_chunks: seedMatch?.source_chunks ?? [],
     is_mock: false,
   };
 }
@@ -230,7 +239,7 @@ export async function fetchFeedData(): Promise<FeedDataResult> {
 
   const selectCols = encodeURIComponent(buildFeedSelectQuery());
   const rows = await supabaseGet<ArticleRow[]>(
-    `articles?select=${selectCols}&order=published_at.desc.nullslast&limit=24`
+    `articles?select=${selectCols}&order=published_at.desc.nullslast,created_at.desc&limit=24`
   );
 
   if (!rows || rows.length === 0) {
@@ -238,13 +247,11 @@ export async function fetchFeedData(): Promise<FeedDataResult> {
   }
 
   // Explicit single-column check for existing Facet breakdowns (no select('*')).
-  const facetLinks = await supabaseGet<{ article_id: string | null }[]>(
-    "facets?select=article_id&limit=100"
+  const facetLinks = await supabaseGet<{ story_id: string }[]>(
+    "facets?select=story_id&limit=100"
   );
   const facetStoryIds = new Set<string>(
-    (facetLinks ?? [])
-      .map((r) => r.article_id)
-      .filter((id): id is string => Boolean(id))
+    (facetLinks ?? []).map((r) => r.story_id).filter(Boolean)
   );
 
   return {
@@ -260,13 +267,13 @@ export async function fetchStaticStoryIds(): Promise<{ story_id: string }[]> {
     return seedIds.map((story_id) => ({ story_id }));
   }
 
-  // Explicit single-column ID projection for static params generation.
-  const liveIds = await supabaseGet<{ id: string }[]>(
-    "articles?select=id&order=published_at.desc.nullslast&limit=24"
+  // Explicit single-column story_id projection for static params generation.
+  const liveIds = await supabaseGet<{ story_id: string }[]>(
+    "articles?select=story_id&order=published_at.desc.nullslast,created_at.desc&limit=24"
   );
   const merged = new Set<string>([
     ...seedIds,
-    ...(liveIds ?? []).map((r) => r.id),
+    ...(liveIds ?? []).map((r) => r.story_id),
   ]);
   return Array.from(merged).map((story_id) => ({ story_id }));
 }
@@ -276,37 +283,33 @@ export async function fetchStoryWithFacets(storyId: string): Promise<{
   breakdown: FacetBreakdown | undefined;
   isLive: boolean;
 }> {
-  const seedBriefing = getBriefingById(storyId);
-  if (seedBriefing || !hasSupabaseEnv()) {
-    return {
-      briefing: seedBriefing,
-      breakdown: getFacetBreakdown(storyId),
-      isLive: false,
-    };
+  if (hasSupabaseEnv()) {
+    const encodedId = encodeURIComponent(storyId);
+    const articleSelect = encodeURIComponent(buildFeedSelectQuery());
+    const facetSelect = encodeURIComponent(buildFacetSelectQuery());
+
+    const [articleRows, facetRows] = await Promise.all([
+      supabaseGet<ArticleRow[]>(
+        `articles?select=${articleSelect}&story_id=eq.${encodedId}&limit=1`
+      ),
+      supabaseGet<FacetRow[]>(
+        `facets?select=${facetSelect}&story_id=eq.${encodedId}&order=facet_id.asc&limit=10`
+      ),
+    ]);
+
+    if (articleRows && articleRows.length > 0) {
+      const briefing = mapArticleRowToBriefing(articleRows[0]);
+      const breakdown =
+        facetRows && facetRows.length > 0
+          ? mapFacetRowsToBreakdown(storyId, briefing.headline, facetRows)
+          : undefined;
+      return { briefing, breakdown, isLive: true };
+    }
   }
 
-  const encodedId = encodeURIComponent(storyId);
-  const articleSelect = encodeURIComponent(buildFeedSelectQuery());
-  const facetSelect = encodeURIComponent(buildFacetSelectQuery());
-
-  const [articleRows, facetRows] = await Promise.all([
-    supabaseGet<ArticleRow[]>(
-      `articles?select=${articleSelect}&id=eq.${encodedId}&limit=1`
-    ),
-    supabaseGet<FacetRow[]>(
-      `facets?select=${facetSelect}&article_id=eq.${encodedId}&order=created_at.desc&limit=1`
-    ),
-  ]);
-
-  if (!articleRows || articleRows.length === 0) {
-    return { briefing: undefined, breakdown: undefined, isLive: false };
-  }
-
-  const briefing = mapArticleRowToBriefing(articleRows[0]);
-  const breakdown =
-    facetRows && facetRows.length > 0
-      ? mapFacetRowToBreakdown(storyId, facetRows[0])
-      : undefined;
-
-  return { briefing, breakdown, isLive: true };
+  return {
+    briefing: getBriefingById(storyId),
+    breakdown: getFacetBreakdown(storyId),
+    isLive: false,
+  };
 }

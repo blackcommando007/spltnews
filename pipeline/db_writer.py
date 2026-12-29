@@ -1,64 +1,88 @@
 """Supabase persistence writer for SPLTNEWS (Project Prism).
 
-Upserts verified Stage 3 briefings (`articles`), Facet breakdowns (`facets`),
+Upserts verified Stage 3 briefings (`articles`), per-stakeholder Facets (`facets`),
 passive Day-1 evaluation metrics (`eval_logs`), and rejected NLI claims
-(`dpo_pairs`) into Supabase PostgreSQL (`supabase/migrations/001_init.sql`).
+(`dpo_pairs`) into Supabase PostgreSQL.
 
-Supports ``--dry-run`` (and automatically falls back to dry-run payload
-summary when ``SUPABASE_URL`` / ``SUPABASE_SERVICE_KEY`` are unset).
+Supports both Supabase's modern `sb_secret_*` keys and legacy JWT
+`service_role` keys, auto-loads root `.env` when present locally (without
+overriding existing shell/CI environment variables), and supports `--dry-run`.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib import error as urlerror
+from urllib import parse as urlparse
+from urllib import request as urlrequest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_STAGE3_PATH = REPO_ROOT / "data" / "stage3_output.json"
-
-VALID_REGIONS = frozenset({"EU", "UK", "SG", "TW", "KR", "CN", "IN", "US"})
-DOMAIN_MAP = {
-    "geopolitics": "Geopolitics",
-    "macroeconomics": "Macro",
-    "macro": "Macro",
-    "business": "Business",
-    "markets": "Markets",
-    "ai": "AI",
-    "semiconductors/chips": "Chips",
-    "chips": "Chips",
-    "technology": "Tech",
-    "tech": "Tech",
-    "sports": "Sports",
-    "football": "Sports",
-    "cricket": "Sports",
-    "tennis": "Sports",
-    "basketball": "Sports",
-    "f1": "Sports",
-}
+DOTENV_PATH = REPO_ROOT / ".env"
 
 
-def _normalize_region(regions: list[str]) -> str:
-    for r in regions:
-        upper = r.upper()
-        if upper in VALID_REGIONS:
-            return upper
-    return "SG"
+def load_local_dotenv(dotenv_path: Path = DOTENV_PATH) -> None:
+    """Populate os.environ from a local .env file without overriding existing vars."""
+    if not dotenv_path.exists():
+        return
+    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", maxsplit=1)
+        key = key.strip()
+        value = value.strip().strip("'").strip('"')
+        if key and key not in os.environ and value:
+            os.environ[key] = value
 
 
-def _normalize_domain(domains: list[str]) -> str:
-    for d in domains:
-        mapped = DOMAIN_MAP.get(d.strip().lower())
-        if mapped:
-            return mapped
-    return "Tech"
+def build_supabase_headers(
+    api_key: str,
+    *,
+    prefer: str | None = None,
+) -> dict[str, str]:
+    """Build PostgREST headers supporting both `sb_*` opaque keys and legacy JWTs."""
+    headers: dict[str, str] = {
+        "apikey": api_key,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    # Legacy JWT keys contain 3 dot-separated segments; opaque `sb_*` keys rely on
+    # Supabase's API gateway exchanging `apikey` into a role JWT.
+    if api_key.count(".") == 2 and not api_key.startswith("sb_"):
+        headers["Authorization"] = f"Bearer {api_key}"
+    if prefer:
+        headers["Prefer"] = prefer
+    return headers
 
 
-def _story_url_hash(story_id: str) -> str:
-    return hashlib.sha256(f"spltnews:{story_id}".encode("utf-8")).hexdigest()
+def _postgrest_request(
+    base_url: str,
+    api_key: str,
+    method: str,
+    path_and_query: str,
+    payload: Any | None = None,
+    *,
+    prefer: str | None = None,
+) -> Any:
+    url = f"{base_url.rstrip('/')}/rest/v1/{path_and_query.lstrip('/')}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = build_supabase_headers(api_key, prefer=prefer)
+    req = urlrequest.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlrequest.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8").strip()
+            return json.loads(raw) if raw else []
+    except urlerror.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"Supabase PostgREST {method} /{path_and_query} failed "
+            f"(HTTP {exc.code}): {detail}"
+        ) from exc
 
 
 def _assert_lean_payload(records: dict[str, list[dict[str, Any]]]) -> None:
@@ -78,106 +102,112 @@ def build_upsert_records(stage3_payload: dict[str, Any]) -> dict[str, list[dict[
     eval_logs: list[dict[str, Any]] = []
     dpo_pairs: list[dict[str, Any]] = []
 
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
-
     for story in stage3_payload.get("stories", []):
-        story_id = story["story_id"]
+        story_id = str(story["story_id"])
         briefing = story["briefing"]
         breakdown = story["facet_breakdown"]
         bias = story.get("bias_metrics", {})
         telemetry = story.get("telemetry", {})
         rejected_claims = story.get("rejected_nli_claims", [])
 
-        body = briefing["body"]
-        summary_text = "\n\n".join(
-            [body["what_happened"], body["why_it_matters"], body["what_happens_next"]]
-        )
         tags = sorted(
             {
-                *(r.lower() for r in briefing.get("regions", [])),
-                *(d.lower() for d in briefing.get("domains", [])),
+                *(str(r).lower() for r in briefing.get("regions", [])),
+                *(str(d).lower() for d in briefing.get("domains", [])),
                 str(bias.get("balance_status", "balanced")),
             }
         )
 
+        sig_raw = story.get("significance_score")
+        sig_score = int(round(float(sig_raw))) if sig_raw is not None else None
+
         articles.append(
             {
-                "url_hash": _story_url_hash(story_id),
-                "canonical_url": f"https://spltnews.local/facets/{story_id}",
-                "title": briefing["headline"],
-                "source_name": ", ".join(briefing.get("source_outlets", [])),
-                "region": _normalize_region(briefing.get("regions", [])),
-                "domain": _normalize_domain(briefing.get("domains", [])),
-                "bias_prior": float(bias["mean_bias_prior"])
-                if bias.get("mean_bias_prior") is not None
-                else 0.0,
-                "summary": summary_text,
-                "genz_implications": briefing.get("gen_z_implications"),
-                "word_count": int(briefing.get("word_count_total", 0)),
-                "significance_score": story.get("significance_score"),
-                "stance_entropy": bias.get("stance_entropy_bits"),
+                "story_id": story_id,
+                "headline": briefing["headline"],
+                "dek": briefing.get("dek"),
+                "domains": briefing.get("domains", []),
+                "regions": briefing.get("regions", []),
                 "tags": tags,
+                "body": briefing["body"],
+                "include_gen_z_implications": bool(
+                    briefing.get("include_gen_z_implications", False)
+                ),
+                "gen_z_implications": briefing.get("gen_z_implications"),
+                "gen_z_mechanism": briefing.get("gen_z_mechanism"),
+                "word_count_total": int(briefing.get("word_count_total", 0)),
                 "citations": briefing.get("citations", {}),
+                "uncertainties": briefing.get("uncertainties", []),
+                "source_outlets": briefing.get("source_outlets", []),
+                "significance_score": sig_score,
+                "mean_bias_prior": float(bias["mean_bias_prior"])
+                if bias.get("mean_bias_prior") is not None
+                else None,
+                "stance_entropy_bits": float(bias["stance_entropy_bits"])
+                if bias.get("stance_entropy_bits") is not None
+                else None,
+                "stance_entropy_normalized": float(bias["stance_entropy_normalized"])
+                if bias.get("stance_entropy_normalized") is not None
+                else None,
+                "balance_status": bias.get("balance_status"),
             }
         )
 
-        facets.append(
-            {
-                "_url_hash": _story_url_hash(story_id),
-                "title": briefing["headline"],
-                "body": json.dumps(breakdown),
-                "stakeholders": breakdown.get("facets", []),
-                "stance_entropy": bias.get("stance_entropy_bits"),
-                "mean_bias": bias.get("mean_bias_prior"),
-                "tags": tags,
-            }
-        )
+        points_of_agreement = breakdown.get("points_of_agreement", [])
+        points_of_disagreement = breakdown.get("points_of_disagreement", [])
+        coverage_gaps = breakdown.get("coverage_gaps", [])
 
-        verdicts = story.get("nli_verdicts", [])
-        avg_ent = (
-            round(sum(v["entailment"] for v in verdicts) / len(verdicts), 4)
-            if verdicts
-            else None
-        )
-        avg_contra = (
-            round(sum(v["contradiction"] for v in verdicts) / len(verdicts), 4)
-            if verdicts
-            else None
-        )
+        for facet in breakdown.get("facets", []):
+            facets.append(
+                {
+                    "story_id": story_id,
+                    "facet_id": facet["facet_id"],
+                    "stakeholder": facet["stakeholder"],
+                    "interest": facet["interest"],
+                    "stance_summary": facet["stance_summary"],
+                    "claims": facet.get("claims", []),
+                    "strongest_counterpoint": facet.get("strongest_counterpoint"),
+                    "source_outlets": facet.get("source_outlets", []),
+                    "points_of_agreement": points_of_agreement,
+                    "points_of_disagreement": points_of_disagreement,
+                    "coverage_gaps": coverage_gaps,
+                }
+            )
+
+        latency_raw = telemetry.get("latency_ms")
+        latency_int = int(round(float(latency_raw))) if latency_raw is not None else None
 
         eval_logs.append(
             {
-                "pipeline_stage": "stage3_synthesis",
-                "model_name": model_name,
-                "entailment_score": avg_ent,
-                "contradiction_score": avg_contra,
-                "stance_entropy": bias.get("stance_entropy_bits"),
-                "passed": len(rejected_claims) == 0,
-                "tags": tags,
-                "metadata": {
-                    "story_id": story_id,
-                    "latency_ms": telemetry.get("latency_ms"),
-                    "json_compliant": telemetry.get("json_compliant", True),
-                    "mean_bias_prior": bias.get("mean_bias_prior"),
-                    "stance_entropy_bits": bias.get("stance_entropy_bits"),
-                    "stance_entropy_normalized": bias.get("stance_entropy_normalized"),
-                    "balance_status": bias.get("balance_status"),
-                    "rejected_nli_claims": rejected_claims,
-                },
+                "story_id": story_id,
+                "latency_ms": latency_int,
+                "json_compliant": bool(telemetry.get("json_compliant", True)),
+                "mean_bias_prior": float(bias["mean_bias_prior"])
+                if bias.get("mean_bias_prior") is not None
+                else None,
+                "stance_entropy_bits": float(bias["stance_entropy_bits"])
+                if bias.get("stance_entropy_bits") is not None
+                else None,
+                "stance_entropy_normalized": float(bias["stance_entropy_normalized"])
+                if bias.get("stance_entropy_normalized") is not None
+                else None,
+                "balance_status": bias.get("balance_status"),
+                "rejected_nli_claims": rejected_claims,
             }
         )
 
         for rej in rejected_claims:
             dpo_pairs.append(
                 {
-                    "prompt": f"Verify claim {rej['claim_id']} against citations {rej['citations']}",
-                    "chosen": "",
-                    "rejected": rej["claim_text"],
-                    "rejected_score": rej["final_verdict"]["entailment"],
+                    "story_id": story_id,
                     "source": "nli_gate",
-                    "tags": tags,
+                    "prompt": f"Verify claim {rej['claim_id']} against citations {rej['citations']}",
+                    "chosen": None,
+                    "rejected": rej["claim_text"],
                     "metadata": {
-                        "story_id": story_id,
+                        "facet_id": rej.get("facet_id"),
+                        "claim_id": rej.get("claim_id"),
+                        "citations": rej.get("citations"),
                         "reason": rej.get("reason"),
                         "final_verdict": rej.get("final_verdict"),
                     },
@@ -198,6 +228,9 @@ def write_to_supabase(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Upsert records into Supabase, or return summary when dry_run / credentials missing."""
+    if not dry_run:
+        load_local_dotenv()
+
     records = build_upsert_records(stage3_payload)
     _assert_lean_payload(records)
     counts = {table: len(rows) for table, rows in records.items()}
@@ -209,35 +242,73 @@ def write_to_supabase(
         mode = "dry_run" if dry_run else "skipped_missing_env"
         return {"mode": mode, "counts": counts}
 
-    from supabase import create_client  # type: ignore[import-untyped]
-
-    client = create_client(supabase_url, supabase_key)
-    hash_to_article_id: dict[str, str] = {}
+    story_to_article_id: dict[str, str] = {}
     if records["articles"]:
-        art_resp = (
-            client.table("articles")
-            .upsert(records["articles"], on_conflict="url_hash")
-            .execute()
+        upserted_articles = _postgrest_request(
+            supabase_url,
+            supabase_key,
+            "POST",
+            "articles?on_conflict=story_id&select=id,story_id",
+            records["articles"],
+            prefer="resolution=merge-duplicates,return=representation",
         )
-        for row in art_resp.data or []:
-            if isinstance(row, dict) and "url_hash" in row and "id" in row:
-                hash_to_article_id[str(row["url_hash"])] = str(row["id"])
+        for row in upserted_articles or []:
+            if isinstance(row, dict) and "story_id" in row and "id" in row:
+                story_to_article_id[str(row["story_id"])] = str(row["id"])
 
     if records["facets"]:
-        facet_rows = []
+        facet_rows: list[dict[str, Any]] = []
         for f_row in records["facets"]:
-            clean_row = {k: v for k, v in f_row.items() if k != "_url_hash"}
-            url_hash = str(f_row.get("_url_hash", ""))
-            if url_hash in hash_to_article_id:
-                clean_row["article_id"] = hash_to_article_id[url_hash]
-            facet_rows.append(clean_row)
-        client.table("facets").insert(facet_rows).execute()
-    if records["eval_logs"]:
-        client.table("eval_logs").insert(records["eval_logs"]).execute()
-    if records["dpo_pairs"]:
-        client.table("dpo_pairs").insert(records["dpo_pairs"]).execute()
+            row_copy = dict(f_row)
+            sid = str(row_copy["story_id"])
+            if sid in story_to_article_id:
+                row_copy["article_id"] = story_to_article_id[sid]
+            facet_rows.append(row_copy)
 
-    return {"mode": "upserted", "counts": counts}
+        story_ids = sorted({str(r["story_id"]) for r in facet_rows})
+        if story_ids:
+            in_list = ",".join(f'"{urlparse.quote(sid, safe="")}"' for sid in story_ids)
+            _postgrest_request(
+                supabase_url,
+                supabase_key,
+                "DELETE",
+                f"facets?story_id=in.({in_list})",
+                prefer="return=minimal",
+            )
+        _postgrest_request(
+            supabase_url,
+            supabase_key,
+            "POST",
+            "facets",
+            facet_rows,
+            prefer="return=minimal",
+        )
+
+    if records["eval_logs"]:
+        _postgrest_request(
+            supabase_url,
+            supabase_key,
+            "POST",
+            "eval_logs",
+            records["eval_logs"],
+            prefer="return=minimal",
+        )
+
+    if records["dpo_pairs"]:
+        _postgrest_request(
+            supabase_url,
+            supabase_key,
+            "POST",
+            "dpo_pairs",
+            records["dpo_pairs"],
+            prefer="return=minimal",
+        )
+
+    return {
+        "mode": "upserted",
+        "counts": counts,
+        "article_ids": list(story_to_article_id.values()),
+    }
 
 
 def main() -> None:
