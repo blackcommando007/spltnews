@@ -60,7 +60,9 @@ interface GoTrueTokenPayload {
   user?: GoTrueUserPayload;
   id?: string;
   email?: string;
-  error?: string;
+  code?: number | string;
+  error_code?: string;
+  error?: string | { message?: string };
   error_description?: string;
   msg?: string;
   message?: string;
@@ -73,12 +75,71 @@ export function isValidUuid(value: string | undefined | null): value is string {
   return Boolean(value && UUID_REGEX.test(value));
 }
 
+export function normalizeSupabaseUrl(rawUrl: string | undefined | null): string {
+  if (!rawUrl) return "";
+  let cleaned = rawUrl
+    .trim()
+    .replace(/^['"]+|['"]+$/g, "")
+    .trim()
+    .replace(/^(?:NEXT_PUBLIC_)?SUPABASE_URL\s*=\s*/i, "")
+    .trim()
+    .replace(/^['"]+|['"]+$/g, "")
+    .trim();
+
+  if (!cleaned) return "";
+
+  cleaned = cleaned.replace(/\/+$/, "");
+
+  // Heal accidental Supabase Dashboard URL: https://supabase.com/dashboard/project/<ref>(/...)
+  const dashboardMatch = cleaned.match(
+    /^https?:\/\/(?:app\.)?supabase\.com\/dashboard\/project\/([a-z0-9-]+)(?:\/.*)?$/i
+  );
+  if (dashboardMatch?.[1]) {
+    return `https://${dashboardMatch[1]}.supabase.co`;
+  }
+
+  // Heal bare 20-char project ref (e.g. "zmwijpgrnbvpvsfvbths")
+  if (/^[a-z0-9]{20}$/i.test(cleaned)) {
+    return `https://${cleaned.toLowerCase()}.supabase.co`;
+  }
+
+  // Ensure scheme is present so browser `fetch()` never resolves a bare domain
+  // relative to the current app origin (which produces a Next.js 404).
+  if (!/^https?:\/\//i.test(cleaned)) {
+    const isLocal = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(
+      cleaned
+    );
+    cleaned = `${isLocal ? "http" : "https"}://${cleaned}`;
+  }
+
+  // Strip accidental service subpaths (/rest/v1, /auth/v1, etc.) and trailing slashes.
+  return cleaned
+    .replace(/\/(?:rest|auth|storage|functions|graphql)\/v1(?:\/.*)?$/i, "")
+    .replace(/\/+$/, "");
+}
+
+export function normalizeSupabaseAnonKey(
+  rawKey: string | undefined | null
+): string {
+  if (!rawKey) return "";
+  return rawKey
+    .trim()
+    .replace(/^['"]+|['"]+$/g, "")
+    .trim()
+    .replace(/^(?:NEXT_PUBLIC_)?SUPABASE_(?:ANON|PUBLISHABLE)_KEY\s*=\s*/i, "")
+    .trim()
+    .replace(/^['"]+|['"]+$/g, "")
+    .trim();
+}
+
 export function getPublicSupabaseConfig(): {
   url: string;
   anonKey: string;
 } | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const url = normalizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey = normalizeSupabaseAnonKey(
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
   if (!url || !anonKey) return null;
   return { url: url.replace(/\/+$/, ""), anonKey };
 }
@@ -91,19 +152,12 @@ export function buildSupabaseHeaders(
   anonKey: string,
   accessToken?: string
 ): Record<string, string> {
-  const headers: Record<string, string> = {
+  return {
     apikey: anonKey,
+    Authorization: `Bearer ${accessToken || anonKey}`,
     Accept: "application/json",
     "Content-Type": "application/json",
   };
-
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  } else if (anonKey.split(".").length === 3 && !anonKey.startsWith("sb_")) {
-    headers.Authorization = `Bearer ${anonKey}`;
-  }
-
-  return headers;
 }
 
 function mapGoTrueUser(raw?: GoTrueUserPayload, fallbackEmail = ""): AuthUser {
@@ -119,14 +173,67 @@ function mapGoTrueUser(raw?: GoTrueUserPayload, fallbackEmail = ""): AuthUser {
   };
 }
 
-function extractAuthError(payload: GoTrueTokenPayload, status: number): string {
-  return (
-    payload.msg ||
-    payload.error_description ||
-    payload.message ||
-    payload.error ||
-    `Authentication request failed (${status}).`
-  );
+function extractAuthError(
+  payload: GoTrueTokenPayload,
+  rawText: string,
+  status: number,
+  endpoint: string
+): string {
+  const nestedError =
+    typeof payload.error === "string"
+      ? payload.error
+      : payload.error?.message;
+
+  const message = [
+    payload.error_description,
+    payload.msg,
+    payload.message,
+    nestedError,
+    payload.error_code,
+  ]
+    .find(
+      (candidate) =>
+        typeof candidate === "string" && candidate.trim().length > 0
+    )
+    ?.trim();
+
+  if (message) {
+    return message;
+  }
+
+  const trimmedRaw = rawText.trim();
+  if (
+    trimmedRaw &&
+    !trimmedRaw.startsWith("<") &&
+    !trimmedRaw.toLowerCase().startsWith("<!doctype")
+  ) {
+    const compact = trimmedRaw.slice(0, 240);
+    return status === 404 ? `${compact} (${endpoint})` : compact;
+  }
+
+  if (status === 404) {
+    return `Supabase Auth endpoint not found (404 at ${endpoint}). Verify NEXT_PUBLIC_SUPABASE_URL is set to https://<project-ref>.supabase.co.`;
+  }
+
+  return `Authentication request failed (HTTP ${status}).`;
+}
+
+async function parseGoTrueResponse(
+  res: Response
+): Promise<{ data: GoTrueTokenPayload; rawText: string }> {
+  const rawText = await res.text().catch(() => "");
+  if (!rawText) {
+    return { data: {}, rawText: "" };
+  }
+  try {
+    const parsed = JSON.parse(rawText) as GoTrueTokenPayload;
+    return {
+      data: parsed && typeof parsed === "object" ? parsed : {},
+      rawText,
+    };
+  } catch {
+    return { data: {}, rawText };
+  }
 }
 
 function emitAuthChange(): void {
@@ -309,7 +416,9 @@ export async function signUpWithEmail(params: {
     params.displayName?.trim() ||
     (cleanEmail.includes("@") ? cleanEmail.split("@")[0] : "Reader");
 
-  const res = await fetch(`${cfg.url}/auth/v1/signup`, {
+  const baseUrl = cfg.url.replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/auth/v1/signup`;
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: buildSupabaseHeaders(cfg.anonKey),
     body: JSON.stringify({
@@ -319,9 +428,9 @@ export async function signUpWithEmail(params: {
     }),
   });
 
-  const data = (await res.json().catch(() => ({}))) as GoTrueTokenPayload;
+  const { data, rawText } = await parseGoTrueResponse(res);
   if (!res.ok) {
-    throw new Error(extractAuthError(data, res.status));
+    throw new Error(extractAuthError(data, rawText, res.status, endpoint));
   }
 
   const session = parseSessionFromTokenPayload(data, cleanEmail);
@@ -345,7 +454,9 @@ export async function signInWithEmail(params: {
   }
 
   const cleanEmail = params.email.trim();
-  const res = await fetch(`${cfg.url}/auth/v1/token?grant_type=password`, {
+  const baseUrl = cfg.url.replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/auth/v1/token?grant_type=password`;
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: buildSupabaseHeaders(cfg.anonKey),
     body: JSON.stringify({
@@ -354,9 +465,9 @@ export async function signInWithEmail(params: {
     }),
   });
 
-  const data = (await res.json().catch(() => ({}))) as GoTrueTokenPayload;
+  const { data, rawText } = await parseGoTrueResponse(res);
   if (!res.ok) {
-    throw new Error(extractAuthError(data, res.status));
+    throw new Error(extractAuthError(data, rawText, res.status, endpoint));
   }
 
   const session = parseSessionFromTokenPayload(data, cleanEmail);

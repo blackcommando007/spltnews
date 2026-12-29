@@ -15,6 +15,10 @@
  */
 
 import {
+  normalizeSupabaseAnonKey,
+  normalizeSupabaseUrl,
+} from "@/lib/auth";
+import {
   type Briefing,
   type BriefingBody,
   type BriefingCitations,
@@ -135,15 +139,14 @@ export function buildFacetSelectQuery(): string {
 }
 
 export function hasSupabaseEnv(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
+  return Boolean(getSupabaseConfig());
 }
 
 function getSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const url = normalizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey = normalizeSupabaseAnonKey(
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
   if (!url || !anonKey) return null;
   return { url: url.replace(/\/+$/, ""), anonKey };
 }
