@@ -6,22 +6,45 @@ business logic never hardcodes model strings or API keys.
 
 from __future__ import annotations
 
+import logging
 import os
-from typing import Any, Optional
+import random
+import time
+from typing import Any, Callable, Optional
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+TRANSIENT_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+
+def is_transient_api_error(exc: BaseException) -> bool:
+    """Return True for temporary overload / rate-limit / network errors."""
+    if isinstance(exc, errors.ServerError):
+        return True
+    if isinstance(exc, errors.APIError):
+        code = getattr(exc, "code", None)
+        if code in TRANSIENT_HTTP_CODES:
+            return True
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    return False
 
 
 class ModelRouter:
-    """Routes LLM generation requests through Google AI Studio."""
+    """Routes LLM generation requests through Google AI Studio with backoff."""
 
     def __init__(
         self,
         api_key: Optional[str] = None,
         default_model: Optional[str] = None,
+        *,
+        max_attempts: int = 4,
+        base_delay: float = 2.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         if not self.api_key:
@@ -29,6 +52,9 @@ class ModelRouter:
                 "GEMINI_API_KEY is not set. Export it in your environment or GitHub Secrets."
             )
         self.default_model = default_model or DEFAULT_MODEL
+        self.max_attempts = max(1, max_attempts)
+        self.base_delay = base_delay
+        self._sleep_fn = sleep_fn
         self.client = genai.Client(api_key=self.api_key)
 
     def generate(
@@ -42,7 +68,7 @@ class ModelRouter:
         response_mime_type: Optional[str] = None,
         response_schema: Optional[Any] = None,
     ) -> str:
-        """Generate text (or structured JSON) from the configured Gemini model."""
+        """Generate text (or structured JSON) with exponential backoff on 429/503."""
         target_model = model or self.default_model
         config_kwargs: dict[str, Any] = {"temperature": temperature}
 
@@ -55,12 +81,30 @@ class ModelRouter:
         if response_schema is not None:
             config_kwargs["response_schema"] = response_schema
 
-        response = self.client.models.generate_content(
-            model=target_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(**config_kwargs),
-        )
-        return response.text or ""
+        gen_config = types.GenerateContentConfig(**config_kwargs)
+
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                response = self.client.models.generate_content(
+                    model=target_model,
+                    contents=prompt,
+                    config=gen_config,
+                )
+                return response.text or ""
+            except Exception as exc:
+                if attempt >= self.max_attempts or not is_transient_api_error(exc):
+                    raise
+                delay = self.base_delay * (2 ** (attempt - 1)) + random.uniform(0.0, 0.5)
+                logger.warning(
+                    "Transient Gemini API error on attempt %d/%d (%s); retrying in %.2fs...",
+                    attempt,
+                    self.max_attempts,
+                    exc,
+                    delay,
+                )
+                self._sleep_fn(delay)
+
+        return ""  # pragma: no cover
 
 
 _router_instance: Optional[ModelRouter] = None

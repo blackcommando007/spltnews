@@ -21,6 +21,11 @@ from typing import Any
 
 from pydantic import ValidationError
 
+try:
+    from google.genai.errors import APIError as GenAIAPIError
+except ImportError:  # pragma: no cover
+    GenAIAPIError = RuntimeError  # type: ignore[misc,assignment]
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -269,8 +274,15 @@ def run_stage1(
                 dry_run=dry_run,
             )
             results.append(scored)
-        except (ValidationError, ValueError, json.JSONDecodeError) as exc:
-            logger.warning("Skipping malformed Stage 1 score for cluster %s: %s", cid, exc)
+        except (
+            ValidationError,
+            ValueError,
+            json.JSONDecodeError,
+            GenAIAPIError,
+            TimeoutError,
+            ConnectionError,
+        ) as exc:
+            logger.warning("Skipping failed Stage 1 score for cluster %s: %s", cid, exc)
             skipped_clusters.append({"cluster_id": cid, "error": str(exc)})
 
     output_payload = {

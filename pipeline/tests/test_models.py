@@ -215,3 +215,89 @@ def test_incoherent_cluster_clamping_and_malformed_skip(
     assert kept[0].cluster_id == "good_cluster"
     written = json.loads(out_file.read_text(encoding="utf-8"))
     assert written["skipped_count"] == 1
+
+
+def test_model_router_retries_transient_503_and_stage1_skips_exhausted_api_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from google.genai import errors as genai_errors
+    from lib.model_router import ModelRouter
+
+    slept_delays: list[float] = []
+    router = ModelRouter(
+        api_key="test-dummy-key",
+        max_attempts=4,
+        base_delay=2.0,
+        sleep_fn=lambda d: slept_delays.append(d),
+    )
+
+    calls = {"n": 0}
+
+    def _flaky_generate(**_kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise genai_errors.ServerError(
+                503,
+                {"error": {"code": 503, "message": "UNAVAILABLE", "status": "UNAVAILABLE"}},
+            )
+        return SimpleNamespace(text='{"ok": true}')
+
+    monkeypatch.setattr(router.client.models, "generate_content", _flaky_generate)
+    out = router.generate("test prompt")
+    assert out == '{"ok": true}'
+    assert calls["n"] == 3
+    assert len(slept_delays) == 2
+    assert 2.0 <= slept_delays[0] <= 2.6
+    assert 4.0 <= slept_delays[1] <= 4.6
+
+    # Also verify run_stage1 skips an exhausted 503 ServerError and continues.
+    clusters_file = tmp_path / "clusters_503.json"
+    clusters_file.write_text(
+        json.dumps(
+            {
+                "candidate_clusters": [
+                    {"cluster_id": "overloaded_cluster", "items": []},
+                    {"cluster_id": "healthy_cluster", "items": []},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def _score_with_503(cluster: dict[str, Any], **_kwargs: Any) -> SignificanceResult:
+        if cluster["cluster_id"] == "overloaded_cluster":
+            raise genai_errors.ServerError(
+                503,
+                {"error": {"code": 503, "message": "UNAVAILABLE", "status": "UNAVAILABLE"}},
+            )
+        return SignificanceResult.model_validate(
+            {
+                "cluster_id": "healthy_cluster",
+                "coherent": True,
+                "sub_scores": {
+                    "reach": 2,
+                    "consequence": 2,
+                    "youth_structural_relevance": 1,
+                    "evidence_quality": 1,
+                    "durability_and_novelty": 1,
+                },
+                "significance_score": 7,
+                "decision": "publish",
+                "primary_domains": ["AI"],
+                "primary_regions": ["SG"],
+                "rationale": "Healthy cluster.",
+                "evidence_chunk_ids": ["cna_01:S1"],
+                "missing_evidence": [],
+                "duplicate_of_story_id": None,
+            }
+        )
+
+    monkeypatch.setattr("pipeline.score_stage1.score_cluster", _score_with_503)
+    out_file = tmp_path / "out_503.json"
+    kept = run_stage1(clusters_path=clusters_file, output_path=out_file, dry_run=True)
+    assert len(kept) == 1
+    assert kept[0].cluster_id == "healthy_cluster"
+    written = json.loads(out_file.read_text(encoding="utf-8"))
+    assert written["skipped_count"] == 1
+    assert "503" in written["skipped_clusters"][0]["error"]
