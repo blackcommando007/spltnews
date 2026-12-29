@@ -11,6 +11,18 @@ import {
   Tooltip,
 } from "chart.js";
 import { Bar } from "react-chartjs-2";
+import { useAuth } from "@/components/AuthProvider";
+import {
+  fetchAdminClusterGames,
+  isScheduledFuture,
+  mapAdminClusterRecordToPuzzle,
+} from "@/lib/adminGames";
+import {
+  type CloudGameAttempt,
+  fetchUserGameAttempts,
+  isValidUuid,
+  recordUserGameAttempt,
+} from "@/lib/auth";
 import type { ClusterGroup, ClusterPuzzle, ClusterTier } from "@/lib/seed";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
@@ -64,7 +76,7 @@ function shuffleArray<T>(items: T[]): T[] {
   return copy;
 }
 
-function loadStats(): StatsState {
+function loadLocalStats(): StatsState {
   if (typeof window === "undefined") return DEFAULT_STATS;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -86,7 +98,7 @@ function loadStats(): StatsState {
   }
 }
 
-function saveStats(stats: StatsState): void {
+function saveLocalStats(stats: StatsState): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
   } catch {
@@ -94,23 +106,164 @@ function saveStats(stats: StatsState): void {
   }
 }
 
-export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
-  const [puzzleIndex, setPuzzleIndex] = useState(0);
-  const puzzle = puzzles[puzzleIndex];
+function buildCloudClusterStats(
+  attempts: CloudGameAttempt[],
+  puzzles: ClusterPuzzle[],
+  localHistory: Record<string, PuzzleRecord>
+): StatsState {
+  const idToPuzzleKey = new Map<string, string>();
+  for (const p of puzzles) {
+    if (p.id) idToPuzzleKey.set(p.id, p.puzzle_id);
+  }
 
-  const [stats, setStats] = useState<StatsState>(DEFAULT_STATS);
-  const [remainingTiles, setRemainingTiles] = useState<string[]>(puzzle.tiles);
+  const seenGames = new Set<string>();
+  const ordered: CloudGameAttempt[] = [];
+  for (const att of attempts) {
+    if (!seenGames.has(att.game_id)) {
+      seenGames.add(att.game_id);
+      ordered.push(att);
+    }
+  }
+
+  let played = 0;
+  let won = 0;
+  let currentStreak = 0;
+  let maxStreak = 0;
+  const history: Record<string, PuzzleRecord> = {};
+
+  for (const att of ordered) {
+    played += 1;
+    const isWin =
+      att.score >= att.max_score && (att.mistakes ?? 0) < MAX_MISTAKES;
+    if (isWin) {
+      won += 1;
+      currentStreak += 1;
+      maxStreak = Math.max(maxStreak, currentStreak);
+    } else {
+      currentStreak = 0;
+    }
+
+    const puzzleKey = idToPuzzleKey.get(att.game_id) ?? att.game_id;
+    const localMatch = localHistory[puzzleKey];
+    history[puzzleKey] = {
+      status: isWin ? "won" : "lost",
+      mistakes: typeof att.mistakes === "number" ? att.mistakes : 0,
+      guesses: localMatch?.guesses ?? [],
+      completedAt: att.completed_at,
+    };
+  }
+
+  return { played, won, currentStreak, maxStreak, history };
+}
+
+export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
+  const { session, user, isAdmin } = useAuth();
+
+  const [adminPuzzlesState, setAdminPuzzlesState] = useState<{
+    userId: string | null;
+    items: ClusterPuzzle[];
+  }>({ userId: null, items: [] });
+
+  const displayPuzzles = useMemo(() => {
+    if (
+      isAdmin &&
+      user &&
+      adminPuzzlesState.userId === user.id &&
+      adminPuzzlesState.items.length > 0
+    ) {
+      return adminPuzzlesState.items;
+    }
+    return puzzles;
+  }, [isAdmin, user, adminPuzzlesState, puzzles]);
+
+  const [puzzleIndex, setPuzzleIndex] = useState(0);
+  const safePuzzleIndex = Math.min(
+    puzzleIndex,
+    Math.max(0, displayPuzzles.length - 1)
+  );
+  const puzzle = displayPuzzles[safePuzzleIndex];
+
+  const [localStats, setLocalStats] = useState<StatsState>(DEFAULT_STATS);
+  const [cloudState, setCloudState] = useState<{
+    userId: string | null;
+    attempts: CloudGameAttempt[];
+  }>({ userId: null, attempts: [] });
+
+  const [remainingTiles, setRemainingTiles] = useState<string[]>(
+    puzzle?.tiles ?? []
+  );
   const [selected, setSelected] = useState<string[]>([]);
   const [solvedGroups, setSolvedGroups] = useState<ClusterGroup[]>([]);
   const [guesses, setGuesses] = useState<ClusterTier[][]>([]);
   const [triedKeys, setTriedKeys] = useState<string[]>([]);
   const [mistakes, setMistakes] = useState(0);
   const [status, setStatus] = useState<"playing" | "won" | "lost">("playing");
+  const [isPractice, setIsPractice] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      setLocalStats(loadLocalStats());
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    const activeSession = session;
+    let cancelled = false;
+
+    async function loadCloud() {
+      const rows = await fetchUserGameAttempts(activeSession, "clusters");
+      if (cancelled) return;
+      setCloudState({ userId: activeSession.user.id, attempts: rows });
+    }
+
+    void loadCloud();
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || !isAdmin) return;
+    const activeSession = session;
+    let cancelled = false;
+
+    async function loadAdminGames() {
+      const rows = await fetchAdminClusterGames(activeSession);
+      if (cancelled || rows.length === 0) return;
+      setAdminPuzzlesState({
+        userId: activeSession.user.id,
+        items: rows
+          .map(mapAdminClusterRecordToPuzzle)
+          .filter((p) => p.tiles.length === 16),
+      });
+    }
+
+    void loadAdminGames();
+    return () => {
+      cancelled = true;
+    };
+  }, [session, isAdmin]);
+
+  const isCloudReady = Boolean(user && cloudState.userId === user.id);
+
+  const activeStats = useMemo(() => {
+    if (isCloudReady) {
+      return buildCloudClusterStats(
+        cloudState.attempts,
+        displayPuzzles,
+        localStats.history
+      );
+    }
+    return localStats;
+  }, [isCloudReady, cloudState.attempts, displayPuzzles, localStats]);
+
   const itemToTier = useMemo(() => {
     const map = new Map<string, ClusterTier>();
+    if (!puzzle) return map;
     for (const group of puzzle.groups) {
       for (const item of group.items) {
         map.set(item, group.tier);
@@ -119,32 +272,85 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
     return map;
   }, [puzzle]);
 
-  useEffect(() => {
-    const loaded = loadStats();
-    setStats(loaded);
-    const existing = loaded.history[puzzle.puzzle_id];
-    if (existing) {
-      setSolvedGroups(puzzle.groups);
-      setRemainingTiles([]);
-      setSelected([]);
-      setGuesses(existing.guesses);
-      setMistakes(existing.mistakes);
-      setStatus(existing.status);
-    } else {
-      setSolvedGroups([]);
-      setRemainingTiles(puzzle.tiles);
-      setSelected([]);
-      setGuesses([]);
-      setTriedKeys([]);
-      setMistakes(0);
-      setStatus("playing");
+  const chartData = useMemo(() => {
+    const counts = [0, 0, 0, 0, 0];
+    for (const record of Object.values(activeStats.history)) {
+      if (
+        record.status === "won" &&
+        record.mistakes >= 0 &&
+        record.mistakes <= 3
+      ) {
+        counts[record.mistakes] += 1;
+      } else if (record.status === "lost") {
+        counts[4] += 1;
+      }
     }
+    return {
+      labels: ["0 miss", "1 miss", "2 miss", "3 miss", "Missed"],
+      datasets: [
+        {
+          label: "Clusters",
+          data: counts,
+          backgroundColor: [
+            "#10b981",
+            "#facc15",
+            "#fb923c",
+            "#f87171",
+            "#b91c1c",
+          ],
+          borderRadius: 6,
+        },
+      ],
+    };
+  }, [activeStats]);
+
+  if (!puzzle) {
+    return (
+      <div className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900">
+        No Briefing Clusters puzzle is published yet.
+      </div>
+    );
+  }
+
+  const savedRecord = !isPractice
+    ? activeStats.history[puzzle.puzzle_id]
+    : undefined;
+
+  const displayStatus: "playing" | "won" | "lost" = savedRecord
+    ? savedRecord.status
+    : status;
+  const displaySolvedGroups = savedRecord ? puzzle.groups : solvedGroups;
+  const displayRemainingTiles = savedRecord
+    ? []
+    : remainingTiles.length > 0 &&
+      remainingTiles.every((t) => puzzle.tiles.includes(t))
+    ? remainingTiles
+    : puzzle.tiles.filter(
+        (t) => !solvedGroups.some((g) => g.items.includes(t))
+      );
+  const displayMistakes = savedRecord ? savedRecord.mistakes : mistakes;
+  const displayGuesses =
+    savedRecord && savedRecord.guesses.length > 0
+      ? savedRecord.guesses
+      : guesses;
+
+  function handleSelectPuzzle(nextIdx: number) {
+    const nextPuzzle = displayPuzzles[nextIdx];
+    setPuzzleIndex(nextIdx);
+    setSolvedGroups([]);
+    setRemainingTiles(nextPuzzle?.tiles ?? []);
+    setSelected([]);
+    setGuesses([]);
+    setTriedKeys([]);
+    setMistakes(0);
+    setStatus("playing");
+    setIsPractice(false);
     setMessage(null);
     setCopied(false);
-  }, [puzzle]);
+  }
 
   function toggleTile(tile: string) {
-    if (status !== "playing") return;
+    if (displayStatus !== "playing") return;
     setMessage(null);
     setSelected((prev) => {
       if (prev.includes(tile)) return prev.filter((t) => t !== tile);
@@ -154,7 +360,7 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
   }
 
   function handleShuffle() {
-    if (status !== "playing") return;
+    if (displayStatus !== "playing") return;
     setRemainingTiles((prev) => shuffleArray(prev));
   }
 
@@ -166,14 +372,17 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
   function finalizeGame(
     finalStatus: "won" | "lost",
     finalMistakes: number,
-    finalGuesses: ClusterTier[][]
+    finalGuesses: ClusterTier[][],
+    solvedCount: number
   ) {
     setStatus(finalStatus);
     setSolvedGroups(puzzle.groups);
     setRemainingTiles([]);
     setSelected([]);
 
-    setStats((prev) => {
+    if (isPractice) return;
+
+    setLocalStats((prev) => {
       if (prev.history[puzzle.puzzle_id]) return prev;
       const nextStreak = finalStatus === "won" ? prev.currentStreak + 1 : 0;
       const updated: StatsState = {
@@ -191,13 +400,41 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
           },
         },
       };
-      saveStats(updated);
+      saveLocalStats(updated);
       return updated;
     });
+
+    if (session && isValidUuid(puzzle.id)) {
+      const gameId = puzzle.id;
+      const alreadySynced = cloudState.attempts.some(
+        (a) => a.game_id === gameId
+      );
+      if (!alreadySynced) {
+        const scoreVal =
+          finalStatus === "won" ? puzzle.groups.length : solvedCount;
+        const activeUid = session.user.id;
+        void recordUserGameAttempt(session, {
+          gameType: "clusters",
+          gameId,
+          score: scoreVal,
+          maxScore: puzzle.groups.length,
+          mistakes: finalMistakes,
+        }).then((saved) => {
+          if (saved) {
+            setCloudState((prev) => ({
+              userId: activeUid,
+              attempts: prev.attempts.some((a) => a.id === saved.id)
+                ? prev.attempts
+                : [...prev.attempts, saved],
+            }));
+          }
+        });
+      }
+    }
   }
 
   function handleSubmit() {
-    if (status !== "playing" || selected.length !== 4) return;
+    if (displayStatus !== "playing" || selected.length !== 4) return;
 
     const sortedKey = [...selected].sort().join("|");
     if (triedKeys.includes(sortedKey)) {
@@ -223,7 +460,7 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
       setMessage(null);
 
       if (nextSolved.length === puzzle.groups.length) {
-        finalizeGame("won", mistakes, nextGuesses);
+        finalizeGame("won", mistakes, nextGuesses, nextSolved.length);
       }
       return;
     }
@@ -240,8 +477,10 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
     setMistakes(nextMistakes);
 
     if (nextMistakes >= MAX_MISTAKES) {
-      setMessage("All 4 misses used — here is how today's briefing clusters map out.");
-      finalizeGame("lost", nextMistakes, nextGuesses);
+      setMessage(
+        "All 4 misses used — here is how today's briefing clusters map out."
+      );
+      finalizeGame("lost", nextMistakes, nextGuesses, solvedGroups.length);
     } else {
       setMessage(
         isThreeOfFour
@@ -254,13 +493,13 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
   function buildShareText(): string {
     const header = `SPLTNEWS Briefing Clusters — ${puzzle.date} (${puzzle.title})`;
     const result =
-      status === "won"
-        ? `Cleared (${mistakes}/${MAX_MISTAKES} misses)`
+      displayStatus === "won"
+        ? `Cleared (${displayMistakes}/${MAX_MISTAKES} misses)`
         : "Unfinished";
-    const grid = guesses
+    const grid = displayGuesses
       .map((row) => row.map((tier) => TIER_EMOJI[tier]).join(""))
       .join("\n");
-    return `${header}\n${result}\n\n${grid}`;
+    return grid ? `${header}\n${result}\n\n${grid}` : `${header}\n${result}`;
   }
 
   async function handleShare() {
@@ -282,52 +521,43 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
     setTriedKeys([]);
     setMistakes(0);
     setStatus("playing");
+    setIsPractice(true);
     setMessage("Practice run (saved stats unchanged).");
     setCopied(false);
   }
 
-  const chartData = useMemo(() => {
-    const counts = [0, 0, 0, 0, 0];
-    for (const record of Object.values(stats.history)) {
-      if (record.status === "won" && record.mistakes >= 0 && record.mistakes <= 3) {
-        counts[record.mistakes] += 1;
-      } else if (record.status === "lost") {
-        counts[4] += 1;
-      }
-    }
-    return {
-      labels: ["0 miss", "1 miss", "2 miss", "3 miss", "Missed"],
-      datasets: [
-        {
-          label: "Clusters",
-          data: counts,
-          backgroundColor: ["#10b981", "#facc15", "#fb923c", "#f87171", "#b91c1c"],
-          borderRadius: 6,
-        },
-      ],
-    };
-  }, [stats]);
-
   const winRate =
-    stats.played > 0 ? Math.round((stats.won / stats.played) * 100) : 0;
+    activeStats.played > 0
+      ? Math.round((activeStats.won / activeStats.played) * 100)
+      : 0;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
-        {puzzles.map((p, idx) => (
-          <button
-            key={p.puzzle_id}
-            type="button"
-            onClick={() => setPuzzleIndex(idx)}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              idx === puzzleIndex
-                ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                : "border border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-            }`}
-          >
-            {p.date} · {p.title}
-          </button>
-        ))}
+        {displayPuzzles.map((p, idx) => {
+          const scheduledDraft = isAdmin && isScheduledFuture(p.publish_at);
+          return (
+            <button
+              key={p.id ?? p.puzzle_id}
+              type="button"
+              onClick={() => handleSelectPuzzle(idx)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                idx === safePuzzleIndex
+                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                  : "border border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              }`}
+            >
+              <span>
+                {p.date} · {p.title}
+              </span>
+              {scheduledDraft && (
+                <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold tracking-wide text-zinc-950 uppercase">
+                  Scheduled / Draft
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-zinc-500">
@@ -344,12 +574,12 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
       )}
 
       <div className="space-y-2">
-        {solvedGroups.map((group) => (
+        {displaySolvedGroups.map((group) => (
           <div
             key={group.category}
             className={`rounded-xl border p-3.5 text-center ${TIER_STYLES[group.tier]}`}
           >
-            <div className="text-[11px] font-bold uppercase tracking-wider opacity-80">
+            <div className="text-[11px] font-bold tracking-wider uppercase opacity-80">
               {group.tier} · {group.category}
             </div>
             <div className="mt-0.5 text-xs font-semibold">
@@ -371,16 +601,16 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
           </div>
         ))}
 
-        {remainingTiles.length > 0 && (
+        {displayRemainingTiles.length > 0 && (
           <div className="grid grid-cols-4 gap-2">
-            {remainingTiles.map((tile) => {
+            {displayRemainingTiles.map((tile) => {
               const isSelected = selected.includes(tile);
               return (
                 <button
                   key={tile}
                   type="button"
                   onClick={() => toggleTile(tile)}
-                  className={`flex min-h-[60px] items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[11px] font-bold uppercase leading-tight tracking-tight transition-all sm:min-h-[72px] sm:text-xs ${
+                  className={`flex min-h-[60px] items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[11px] leading-tight font-bold tracking-tight uppercase transition-all sm:min-h-[72px] sm:text-xs ${
                     isSelected
                       ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                       : "border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
@@ -402,7 +632,7 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
               <span
                 key={i}
                 className={`h-2.5 w-2.5 rounded-full ${
-                  i < MAX_MISTAKES - mistakes
+                  i < MAX_MISTAKES - displayMistakes
                     ? "bg-zinc-800 dark:bg-zinc-200"
                     : "bg-zinc-200 dark:bg-zinc-800"
                 }`}
@@ -411,7 +641,7 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
           </div>
         </div>
 
-        {status === "playing" ? (
+        {displayStatus === "playing" ? (
           <div className="flex flex-wrap justify-center gap-2">
             <button
               type="button"
@@ -456,9 +686,9 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
           </div>
         )}
 
-        {guesses.length > 0 && status !== "playing" && (
+        {displayGuesses.length > 0 && displayStatus !== "playing" && (
           <pre className="mt-1 rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-center text-sm leading-snug dark:border-zinc-800 dark:bg-zinc-900">
-            {guesses
+            {displayGuesses
               .map((row) => row.map((tier) => TIER_EMOJI[tier]).join(""))
               .join("\n")}
           </pre>
@@ -467,17 +697,23 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
 
       <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            Your Stats (Stored Locally)
+          <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+            Your Stats
           </h2>
           <span className="text-[11px] text-zinc-400">
-            localStorage · $0 backend
+            {user ? (
+              <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                Synced to your account
+              </span>
+            ) : (
+              "Progress saved automatically"
+            )}
           </span>
         </div>
 
         <div className="grid grid-cols-4 gap-2 text-center">
           <div>
-            <div className="text-2xl font-bold">{stats.played}</div>
+            <div className="text-2xl font-bold">{activeStats.played}</div>
             <div className="text-[11px] text-zinc-500">Played</div>
           </div>
           <div>
@@ -485,16 +721,18 @@ export function ClustersGame({ puzzles }: { puzzles: ClusterPuzzle[] }) {
             <div className="text-[11px] text-zinc-500">Win %</div>
           </div>
           <div>
-            <div className="text-2xl font-bold">{stats.currentStreak}</div>
+            <div className="text-2xl font-bold">
+              {activeStats.currentStreak}
+            </div>
             <div className="text-[11px] text-zinc-500">Streak</div>
           </div>
           <div>
-            <div className="text-2xl font-bold">{stats.maxStreak}</div>
+            <div className="text-2xl font-bold">{activeStats.maxStreak}</div>
             <div className="text-[11px] text-zinc-500">Max Streak</div>
           </div>
         </div>
 
-        {stats.played > 0 && (
+        {activeStats.played > 0 && (
           <div className="mt-5 h-44">
             <Bar
               data={chartData}

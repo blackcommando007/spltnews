@@ -1,7 +1,7 @@
 /**
- * Lean Supabase read projections & ISR fetchers for SPLTNEWS (Project Prism).
+ * Lean Supabase read projections & ISR fetchers for SPLTNEWS.
  *
- * Bandwidth & Storage Guardrails (500+ MAU on $0):
+ * Bandwidth & Storage Guardrails:
  * - NEVER use `select('*')`. Always specify explicit, minimal column lists
  *   (`ARTICLE_FEED_COLUMNS`, `FACET_DETAIL_COLUMNS`).
  * - Pair server fetches with `next: { revalidate: 21600 }` (6h ISR) and
@@ -18,12 +18,20 @@ import {
   type Briefing,
   type BriefingBody,
   type BriefingCitations,
+  type ClusterGroup,
+  type ClusterPuzzle,
+  type ClusterTier,
   type FacetBreakdown,
   type FacetClaim,
   type FacetItem,
+  formatPublishedDate,
   getBriefingById,
   getBriefings,
+  getClusterPuzzles,
   getFacetBreakdown,
+  getTwtwEditions,
+  type TwtwEdition,
+  type TwtwQuestion,
 } from "@/lib/seed";
 
 export const ISR_REVALIDATE_SECONDS = 21600;
@@ -61,6 +69,23 @@ export const FACET_DETAIL_COLUMNS = [
   "points_of_agreement",
   "points_of_disagreement",
   "coverage_gaps",
+] as const;
+
+export const CLUSTER_GAME_COLUMNS = [
+  "id",
+  "slug",
+  "title",
+  "groups",
+  "publish_at",
+] as const;
+
+export const TWTW_GAME_COLUMNS = [
+  "id",
+  "slug",
+  "title",
+  "week_label",
+  "questions",
+  "publish_at",
 ] as const;
 
 interface ArticleRow {
@@ -152,13 +177,32 @@ async function supabaseGet<T>(pathAndQuery: string): Promise<T | null> {
   }
 }
 
+function isMockStory(storyId: string, isMockFlag?: boolean): boolean {
+  return Boolean(isMockFlag) || storyId.startsWith("mock_");
+}
+
+function sortLiveAheadOfMock(items: Briefing[]): Briefing[] {
+  return [...items].sort((a, b) => {
+    const aMock = isMockStory(a.story_id, a.is_mock);
+    const bMock = isMockStory(b.story_id, b.is_mock);
+    if (aMock !== bMock) {
+      return aMock ? 1 : -1;
+    }
+    const aTime = Date.parse(a.published_at) || 0;
+    const bTime = Date.parse(b.published_at) || 0;
+    return bTime - aTime;
+  });
+}
+
 function mapArticleRowToBriefing(row: ArticleRow): Briefing {
+  const mockRow = row.story_id.startsWith("mock_");
   return {
     story_id: row.story_id,
     headline: row.headline,
     dek: row.dek ?? "",
     domains: row.domains ?? [],
     regions: row.regions ?? [],
+    tags: row.tags ?? [],
     body: row.body ?? {
       what_happened: "",
       why_it_matters: "",
@@ -180,7 +224,7 @@ function mapArticleRowToBriefing(row: ArticleRow): Briefing {
     source_outlets: row.source_outlets ?? [],
     significance_score: row.significance_score ?? 7,
     published_at: row.published_at ?? row.created_at ?? new Date().toISOString(),
-    is_mock: false,
+    is_mock: mockRow,
   };
 }
 
@@ -255,7 +299,7 @@ export async function fetchFeedData(): Promise<FeedDataResult> {
   );
 
   return {
-    briefings: rows.map(mapArticleRowToBriefing),
+    briefings: sortLiveAheadOfMock(rows.map(mapArticleRowToBriefing)),
     facetStoryIds,
     isLive: true,
   };
@@ -271,10 +315,13 @@ export async function fetchStaticStoryIds(): Promise<{ story_id: string }[]> {
   const liveIds = await supabaseGet<{ story_id: string }[]>(
     "articles?select=story_id&order=published_at.desc.nullslast,created_at.desc&limit=24"
   );
-  const merged = new Set<string>([
+  const liveStoryIds = (liveIds ?? []).map((r) => r.story_id);
+  const nonMockLive = liveStoryIds.filter((id) => !id.startsWith("mock_"));
+  const mockOrSeed = [
+    ...liveStoryIds.filter((id) => id.startsWith("mock_")),
     ...seedIds,
-    ...(liveIds ?? []).map((r) => r.story_id),
-  ]);
+  ];
+  const merged = new Set<string>([...nonMockLive, ...mockOrSeed]);
   return Array.from(merged).map((story_id) => ({ story_id }));
 }
 
@@ -312,4 +359,158 @@ export async function fetchStoryWithFacets(storyId: string): Promise<{
     breakdown: getFacetBreakdown(storyId),
     isLive: false,
   };
+}
+
+interface ClusterGameGroupRow {
+  tier?: string;
+  category?: string;
+  items?: string[];
+  explanation?: string;
+  link_url?: string;
+  context_href?: string;
+  context_label?: string;
+}
+
+interface ClusterGameRow {
+  id: string;
+  slug: string;
+  title: string;
+  groups: ClusterGameGroupRow[];
+  publish_at: string;
+}
+
+interface TwtwQuestionRow {
+  id?: string;
+  question?: string;
+  prompt?: string;
+  domain?: string;
+  region?: string;
+  options?: string[];
+  correct_index?: number;
+  explanation?: string;
+  link_url?: string;
+  related_href?: string;
+  related_label?: string;
+}
+
+interface TwtwGameRow {
+  id: string;
+  slug: string;
+  title: string;
+  week_label: string | null;
+  questions: TwtwQuestionRow[];
+  publish_at: string;
+}
+
+function normalizeTier(raw: string | undefined, idx: number): ClusterTier {
+  if (
+    raw === "Tier 1" ||
+    raw === "Tier 2" ||
+    raw === "Tier 3" ||
+    raw === "Tier 4"
+  ) {
+    return raw;
+  }
+  const tiers: ClusterTier[] = ["Tier 1", "Tier 2", "Tier 3", "Tier 4"];
+  return tiers[idx % 4];
+}
+
+function interleaveGroupTiles(groups: ClusterGroup[]): string[] {
+  const tiles: string[] = [];
+  for (let col = 0; col < 4; col += 1) {
+    for (let row = 0; row < groups.length; row += 1) {
+      const item = groups[row]?.items?.[col];
+      if (item) tiles.push(item);
+    }
+  }
+  return tiles;
+}
+
+export async function fetchClusterPuzzles(): Promise<ClusterPuzzle[]> {
+  const fallback = getClusterPuzzles();
+  if (!hasSupabaseEnv()) return fallback;
+
+  const cols = encodeURIComponent(CLUSTER_GAME_COLUMNS.join(","));
+  const rows = await supabaseGet<ClusterGameRow[]>(
+    `cluster_games?select=${cols}&order=publish_at.desc&limit=12`
+  );
+  if (!rows || rows.length === 0) return fallback;
+
+  const mapped: ClusterPuzzle[] = rows
+    .filter((r) => Array.isArray(r.groups) && r.groups.length === 4)
+    .map((r) => {
+      const groups: ClusterGroup[] = r.groups.map((g, idx) => {
+        const href = g.link_url || g.context_href;
+        return {
+          tier: normalizeTier(g.tier, idx),
+          category: g.category ?? `Cluster ${idx + 1}`,
+          items: Array.isArray(g.items) ? g.items.slice(0, 4) : [],
+          explanation: g.explanation ?? "",
+          context_href: href,
+          context_label:
+            g.context_label || (href ? "Read related briefing" : undefined),
+        };
+      });
+      return {
+        id: r.id,
+        puzzle_id: r.slug,
+        date: formatPublishedDate(r.publish_at) || r.publish_at.slice(0, 10),
+        publish_at: r.publish_at,
+        title: r.title,
+        groups,
+        tiles: interleaveGroupTiles(groups),
+        is_mock: false,
+      };
+    })
+    .filter((p) => p.tiles.length === 16);
+
+  return mapped.length > 0 ? mapped : fallback;
+}
+
+export async function fetchTwtwEditions(): Promise<TwtwEdition[]> {
+  const fallback = getTwtwEditions();
+  if (!hasSupabaseEnv()) return fallback;
+
+  const cols = encodeURIComponent(TWTW_GAME_COLUMNS.join(","));
+  const rows = await supabaseGet<TwtwGameRow[]>(
+    `twtw_games?select=${cols}&order=publish_at.desc&limit=12`
+  );
+  if (!rows || rows.length === 0) return fallback;
+
+  const mapped: TwtwEdition[] = rows
+    .filter((r) => Array.isArray(r.questions) && r.questions.length > 0)
+    .map((r) => {
+      const formattedDate =
+        formatPublishedDate(r.publish_at) || r.publish_at.slice(0, 10);
+      const questions: TwtwQuestion[] = r.questions.map((q, idx) => {
+        const href = q.link_url || q.related_href || "/";
+        return {
+          id: q.id ?? `${r.slug}_q${idx + 1}`,
+          domain: q.domain ?? "Briefing",
+          region: q.region ?? "Global",
+          prompt: q.question || q.prompt || `Question ${idx + 1}`,
+          options: Array.isArray(q.options) ? q.options.slice(0, 4) : [],
+          correct_index:
+            typeof q.correct_index === "number" ? q.correct_index : 0,
+          explanation: q.explanation ?? "",
+          related_href: href,
+          related_label:
+            q.related_label ||
+            (href === "/" ? "Browse latest briefings" : "Read related briefing"),
+        };
+      });
+
+      return {
+        id: r.id,
+        edition_id: r.slug,
+        week_label: r.week_label?.trim() || formattedDate,
+        date: formattedDate,
+        publish_at: r.publish_at,
+        title: r.title,
+        questions,
+        is_mock: false,
+      };
+    });
+
+  return mapped.length > 0 ? mapped : fallback;
 }

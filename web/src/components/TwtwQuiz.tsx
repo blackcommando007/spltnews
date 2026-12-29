@@ -13,7 +13,19 @@ import {
   Tooltip,
 } from "chart.js";
 import { Line } from "react-chartjs-2";
-import type { TwtwEdition } from "@/lib/seed";
+import { useAuth } from "@/components/AuthProvider";
+import {
+  fetchAdminTwtwGames,
+  isScheduledFuture,
+  mapAdminTwtwRecordToEdition,
+} from "@/lib/adminGames";
+import {
+  type CloudGameAttempt,
+  fetchUserGameAttempts,
+  isValidUuid,
+  recordUserGameAttempt,
+} from "@/lib/auth";
+import { formatPublishedDate, type TwtwEdition } from "@/lib/seed";
 
 ChartJS.register(
   CategoryScale,
@@ -63,7 +75,7 @@ const DEFAULT_STATS: TwtwStatsState = {
   trend: [],
 };
 
-function loadTwtwStats(): TwtwStatsState {
+function loadLocalTwtwStats(): TwtwStatsState {
   if (typeof window === "undefined") return DEFAULT_STATS;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -88,7 +100,7 @@ function loadTwtwStats(): TwtwStatsState {
   }
 }
 
-function saveTwtwStats(stats: TwtwStatsState): void {
+function saveLocalTwtwStats(stats: TwtwStatsState): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
@@ -97,38 +109,208 @@ function saveTwtwStats(stats: TwtwStatsState): void {
   }
 }
 
-export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
-  const [editionIndex, setEditionIndex] = useState(0);
-  const edition = editions[editionIndex];
+function buildCloudTwtwStats(
+  attempts: CloudGameAttempt[],
+  editions: TwtwEdition[],
+  localEditions: Record<string, EditionAttemptRecord>
+): TwtwStatsState {
+  const idToEdition = new Map<string, TwtwEdition>();
+  for (const ed of editions) {
+    if (ed.id) idToEdition.set(ed.id, ed);
+  }
 
-  const [stats, setStats] = useState<TwtwStatsState>(DEFAULT_STATS);
-  const [answers, setAnswers] = useState<(number | null)[]>(() =>
+  const seenGames = new Set<string>();
+  const ordered: CloudGameAttempt[] = [];
+  for (const att of attempts) {
+    if (!seenGames.has(att.game_id)) {
+      seenGames.add(att.game_id);
+      ordered.push(att);
+    }
+  }
+
+  let played = 0;
+  let currentStreak = 0;
+  let maxStreak = 0;
+  let bestScore = 0;
+  const editionRecords: Record<string, EditionAttemptRecord> = {};
+  const trend: TwtwTrendPoint[] = [];
+
+  for (const att of ordered) {
+    played += 1;
+    currentStreak += 1;
+    maxStreak = Math.max(maxStreak, currentStreak);
+    bestScore = Math.max(bestScore, att.score);
+
+    const matchedEd = idToEdition.get(att.game_id);
+    const editionKey = matchedEd?.edition_id ?? att.game_id;
+    const weekLabel =
+      matchedEd?.week_label ??
+      (formatPublishedDate(att.completed_at) || `Quiz ${played}`);
+
+    const localMatch = localEditions[editionKey];
+    let fallbackAnswers: number[] = [];
+    if (matchedEd) {
+      fallbackAnswers =
+        localMatch && localMatch.answers.length === matchedEd.questions.length
+          ? localMatch.answers
+          : matchedEd.questions.map((q, idx) =>
+              idx < att.score
+                ? q.correct_index
+                : (q.correct_index + 1) % Math.max(2, q.options.length)
+            );
+    }
+
+    editionRecords[editionKey] = {
+      edition_id: editionKey,
+      week_label: weekLabel,
+      score: att.score,
+      total: att.max_score,
+      answers: fallbackAnswers,
+      completedAt: att.completed_at,
+    };
+
+    trend.push({
+      edition_id: editionKey,
+      week_label: weekLabel,
+      score: att.score,
+      total: att.max_score,
+      completedAt: att.completed_at,
+    });
+  }
+
+  return {
+    played,
+    currentStreak,
+    maxStreak,
+    bestScore,
+    editions: editionRecords,
+    trend: trend.slice(-TREND_WINDOW),
+  };
+}
+
+export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
+  const { session, user, isAdmin } = useAuth();
+
+  const [adminEditionsState, setAdminEditionsState] = useState<{
+    userId: string | null;
+    items: TwtwEdition[];
+  }>({ userId: null, items: [] });
+
+  const displayEditions = useMemo(() => {
+    if (
+      isAdmin &&
+      user &&
+      adminEditionsState.userId === user.id &&
+      adminEditionsState.items.length > 0
+    ) {
+      return adminEditionsState.items;
+    }
+    return editions;
+  }, [isAdmin, user, adminEditionsState, editions]);
+
+  const [editionIndex, setEditionIndex] = useState(0);
+  const safeEditionIndex = Math.min(
+    editionIndex,
+    Math.max(0, displayEditions.length - 1)
+  );
+  const edition = displayEditions[safeEditionIndex];
+
+  const [localStats, setLocalStats] = useState<TwtwStatsState>(DEFAULT_STATS);
+  const [cloudState, setCloudState] = useState<{
+    userId: string | null;
+    attempts: CloudGameAttempt[];
+  }>({ userId: null, attempts: [] });
+
+  const [draftAnswers, setDraftAnswers] = useState<(number | null)[]>(() =>
     edition ? edition.questions.map(() => null) : []
   );
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [completed, setCompleted] = useState(false);
+  const [draftCompleted, setDraftCompleted] = useState(false);
   const [isPractice, setIsPractice] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!edition) return;
-    const loaded = loadTwtwStats();
-    setStats(loaded);
-    const saved = loaded.editions[edition.edition_id];
-    if (saved && saved.answers.length === edition.questions.length) {
-      setAnswers(saved.answers);
-      setCurrentIdx(edition.questions.length - 1);
-      setCompleted(true);
-      setIsPractice(false);
-    } else {
-      setAnswers(edition.questions.map(() => null));
-      setCurrentIdx(0);
-      setCompleted(false);
-      setIsPractice(false);
-    }
-    setCopied(false);
-  }, [edition]);
+    const frame = window.requestAnimationFrame(() => {
+      setLocalStats(loadLocalTwtwStats());
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
+  useEffect(() => {
+    if (!session) return;
+    const activeSession = session;
+    let cancelled = false;
+
+    async function loadCloud() {
+      const rows = await fetchUserGameAttempts(activeSession, "twtw");
+      if (cancelled) return;
+      setCloudState({ userId: activeSession.user.id, attempts: rows });
+    }
+
+    void loadCloud();
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || !isAdmin) return;
+    const activeSession = session;
+    let cancelled = false;
+
+    async function loadAdminEditions() {
+      const rows = await fetchAdminTwtwGames(activeSession);
+      if (cancelled || rows.length === 0) return;
+      setAdminEditionsState({
+        userId: activeSession.user.id,
+        items: rows
+          .map(mapAdminTwtwRecordToEdition)
+          .filter((ed) => ed.questions.length > 0),
+      });
+    }
+
+    void loadAdminEditions();
+    return () => {
+      cancelled = true;
+    };
+  }, [session, isAdmin]);
+
+  const isCloudReady = Boolean(user && cloudState.userId === user.id);
+
+  const activeStats = useMemo(() => {
+    if (isCloudReady) {
+      return buildCloudTwtwStats(
+        cloudState.attempts,
+        displayEditions,
+        localStats.editions
+      );
+    }
+    return localStats;
+  }, [isCloudReady, cloudState.attempts, displayEditions, localStats]);
+
+  const savedEditionRecord =
+    edition && !isPractice
+      ? activeStats.editions[edition.edition_id]
+      : undefined;
+
+  const hasSavedFullAnswers = Boolean(
+    edition &&
+      savedEditionRecord &&
+      savedEditionRecord.answers.length === edition.questions.length
+  );
+
+  const answers: (number | null)[] = useMemo(() => {
+    if (!edition) return [];
+    if (hasSavedFullAnswers && savedEditionRecord) {
+      return savedEditionRecord.answers;
+    }
+    if (draftAnswers.length === edition.questions.length) {
+      return draftAnswers;
+    }
+    return edition.questions.map(() => null);
+  }, [edition, hasSavedFullAnswers, savedEditionRecord, draftAnswers]);
+
+  const completed = hasSavedFullAnswers || draftCompleted;
   const totalQuestions = edition?.questions.length ?? 0;
 
   const score = useMemo(() => {
@@ -144,7 +326,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
   );
 
   const trendChartData = useMemo(() => {
-    const points = stats.trend.slice(-TREND_WINDOW);
+    const points = activeStats.trend.slice(-TREND_WINDOW);
     const padCount = Math.max(0, TREND_WINDOW - points.length);
     const paddedLabels = [
       ...Array.from({ length: padCount }).map((_, i) => `W-${padCount - i}`),
@@ -171,7 +353,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
         },
       ],
     };
-  }, [stats.trend]);
+  }, [activeStats.trend]);
 
   if (!edition) {
     return (
@@ -181,19 +363,30 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
     );
   }
 
-  const activeQuestion = edition.questions[currentIdx];
-  const selectedForActive = answers[currentIdx];
+  const safeIdx = Math.min(currentIdx, Math.max(0, totalQuestions - 1));
+  const activeQuestion = edition.questions[safeIdx];
+  const selectedForActive = answers[safeIdx];
+
+  function handleSelectEdition(nextIdx: number) {
+    const nextEd = displayEditions[nextIdx];
+    setEditionIndex(nextIdx);
+    setDraftAnswers(nextEd ? nextEd.questions.map(() => null) : []);
+    setCurrentIdx(0);
+    setDraftCompleted(false);
+    setIsPractice(false);
+    setCopied(false);
+  }
 
   function finalizeQuiz(finalAnswers: number[]) {
     const finalScore = edition.questions.reduce(
       (acc, q, idx) => acc + (finalAnswers[idx] === q.correct_index ? 1 : 0),
       0
     );
-    setCompleted(true);
+    setDraftCompleted(true);
 
     if (isPractice) return;
 
-    setStats((prev) => {
+    setLocalStats((prev) => {
       if (prev.editions[edition.edition_id]) return prev;
 
       const completedAt = new Date().toISOString();
@@ -228,16 +421,43 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
         },
         trend: nextTrend,
       };
-      saveTwtwStats(updated);
+      saveLocalTwtwStats(updated);
       return updated;
     });
+
+    if (session && isValidUuid(edition.id)) {
+      const gameId = edition.id;
+      const alreadySynced = cloudState.attempts.some(
+        (a) => a.game_id === gameId
+      );
+      if (!alreadySynced) {
+        const total = edition.questions.length;
+        const activeUid = session.user.id;
+        void recordUserGameAttempt(session, {
+          gameType: "twtw",
+          gameId,
+          score: finalScore,
+          maxScore: total,
+          mistakes: Math.max(0, total - finalScore),
+        }).then((saved) => {
+          if (saved) {
+            setCloudState((prev) => ({
+              userId: activeUid,
+              attempts: prev.attempts.some((a) => a.id === saved.id)
+                ? prev.attempts
+                : [...prev.attempts, saved],
+            }));
+          }
+        });
+      }
+    }
   }
 
   function handleSelectOption(optionIdx: number) {
-    if (answers[currentIdx] !== null) return;
+    if (answers[safeIdx] !== null) return;
     const next = [...answers];
-    next[currentIdx] = optionIdx;
-    setAnswers(next);
+    next[safeIdx] = optionIdx;
+    setDraftAnswers(next);
 
     if (next.every((val): val is number => val !== null)) {
       finalizeQuiz(next);
@@ -245,21 +465,21 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
   }
 
   function handleNextQuestion() {
-    if (currentIdx < totalQuestions - 1) {
-      setCurrentIdx((prev) => prev + 1);
+    if (safeIdx < totalQuestions - 1) {
+      setCurrentIdx(safeIdx + 1);
     }
   }
 
   function handlePrevQuestion() {
-    if (currentIdx > 0) {
-      setCurrentIdx((prev) => prev - 1);
+    if (safeIdx > 0) {
+      setCurrentIdx(safeIdx - 1);
     }
   }
 
   function handlePracticeReplay() {
-    setAnswers(edition.questions.map(() => null));
+    setDraftAnswers(edition.questions.map(() => null));
     setCurrentIdx(0);
-    setCompleted(false);
+    setDraftCompleted(false);
     setIsPractice(true);
     setCopied(false);
   }
@@ -275,7 +495,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
     return [
       `SPLTNEWS TWTW (${edition.week_label}) — ${score}/${totalQuestions}`,
       `${emojiRow}`,
-      `Weekly Streak: ${stats.currentStreak} | Play free: https://spltnews.vercel.app/games/twtw`,
+      `Weekly Streak: ${activeStats.currentStreak} · https://spltnews.vercel.app/games/twtw`,
     ].join("\n");
   }
 
@@ -295,22 +515,32 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
 
   return (
     <div className="space-y-6">
-      {editions.length > 1 && (
+      {(displayEditions.length > 1 ||
+        (isAdmin &&
+          displayEditions.some((ed) => isScheduledFuture(ed.publish_at)))) && (
         <div className="flex flex-wrap items-center gap-2">
-          {editions.map((ed, idx) => (
-            <button
-              key={ed.edition_id}
-              type="button"
-              onClick={() => setEditionIndex(idx)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                idx === editionIndex
-                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                  : "border border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-              }`}
-            >
-              {ed.week_label}
-            </button>
-          ))}
+          {displayEditions.map((ed, idx) => {
+            const scheduledDraft = isAdmin && isScheduledFuture(ed.publish_at);
+            return (
+              <button
+                key={ed.id ?? ed.edition_id}
+                type="button"
+                onClick={() => handleSelectEdition(idx)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  idx === safeEditionIndex
+                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                    : "border border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                }`}
+              >
+                <span>{ed.week_label}</span>
+                {scheduledDraft && (
+                  <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold tracking-wide text-zinc-950 uppercase">
+                    Scheduled / Draft
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -329,7 +559,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
         <div className="mt-3 grid grid-cols-10 gap-1.5">
           {edition.questions.map((q, idx) => {
             const ans = answers[idx];
-            const isCurrent = idx === currentIdx;
+            const isCurrent = idx === safeIdx;
             let pillClass =
               "border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400";
             if (ans !== null) {
@@ -364,8 +594,8 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
       {/* Active Question Card */}
       <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-          <span className="font-mono font-semibold uppercase text-zinc-700 dark:text-zinc-300">
-            Question {currentIdx + 1} of {totalQuestions}
+          <span className="font-mono font-semibold text-zinc-700 uppercase dark:text-zinc-300">
+            Question {safeIdx + 1} of {totalQuestions}
           </span>
           <div className="flex items-center gap-1.5">
             <span className="rounded bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
@@ -377,7 +607,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
           </div>
         </div>
 
-        <h2 className="mt-3 text-base font-semibold leading-snug sm:text-lg">
+        <h2 className="mt-3 text-base leading-snug font-semibold sm:text-lg">
           {activeQuestion.prompt}
         </h2>
 
@@ -429,7 +659,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
                 : "border-amber-200 bg-amber-50/70 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-amber-100"
             }`}
           >
-            <div className="font-semibold uppercase tracking-wide">
+            <div className="font-semibold tracking-wide uppercase">
               {selectedForActive === activeQuestion.correct_index
                 ? "Correct"
                 : `Not quite — Option ${String.fromCharCode(
@@ -454,13 +684,13 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
           <button
             type="button"
             onClick={handlePrevQuestion}
-            disabled={currentIdx === 0}
+            disabled={safeIdx === 0}
             className="rounded-full border border-zinc-300 px-4 py-1.5 text-xs font-semibold hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
           >
             ← Previous
           </button>
 
-          {currentIdx < totalQuestions - 1 ? (
+          {safeIdx < totalQuestions - 1 ? (
             <button
               type="button"
               onClick={handleNextQuestion}
@@ -479,7 +709,7 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
       {/* Shareable Scorecard Banner once all 10 are answered */}
       {completed && (
         <section className="rounded-xl border border-zinc-300 bg-white p-5 text-center shadow-xs dark:border-zinc-700 dark:bg-zinc-900">
-          <span className="rounded bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300">
+          <span className="rounded bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-900 uppercase dark:bg-emerald-950 dark:text-emerald-300">
             Weekly Scorecard
           </span>
           <h3 className="mt-2 text-2xl font-bold tracking-tight">
@@ -531,38 +761,46 @@ export function TwtwQuiz({ editions }: { editions: TwtwEdition[] }) {
         </section>
       )}
 
-      {/* Local Stats & Chart.js 10-Week Trend History */}
+      {/* Your Stats & 10-Week Trend History */}
       <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            10-Week TWTW Trend & Streaks
+          <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+            Your Stats
           </h2>
           <span className="text-[11px] text-zinc-400">
-            localStorage · $0 backend
+            {user ? (
+              <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                Synced to your account
+              </span>
+            ) : (
+              "Progress saved automatically"
+            )}
           </span>
         </div>
 
         <div className="grid grid-cols-4 gap-2 text-center">
           <div>
-            <div className="text-2xl font-bold">{stats.played}</div>
+            <div className="text-2xl font-bold">{activeStats.played}</div>
             <div className="text-[11px] text-zinc-500">Weeks</div>
           </div>
           <div>
-            <div className="text-2xl font-bold">{stats.bestScore}/10</div>
+            <div className="text-2xl font-bold">{activeStats.bestScore}/10</div>
             <div className="text-[11px] text-zinc-500">Best</div>
           </div>
           <div>
-            <div className="text-2xl font-bold">{stats.currentStreak}</div>
+            <div className="text-2xl font-bold">
+              {activeStats.currentStreak}
+            </div>
             <div className="text-[11px] text-zinc-500">Streak</div>
           </div>
           <div>
-            <div className="text-2xl font-bold">{stats.maxStreak}</div>
+            <div className="text-2xl font-bold">{activeStats.maxStreak}</div>
             <div className="text-[11px] text-zinc-500">Max Streak</div>
           </div>
         </div>
 
         <div className="mt-5 h-44">
-          {stats.trend.length > 0 ? (
+          {activeStats.trend.length > 0 ? (
             <Line
               data={trendChartData}
               options={{

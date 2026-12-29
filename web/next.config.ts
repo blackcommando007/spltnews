@@ -18,6 +18,8 @@ const nextConfig: NextConfig = {
       { source: "/", headers: [cdnCache] },
       { source: "/facets/:path*", headers: [cdnCache] },
       { source: "/games/:path*", headers: [cdnCache] },
+      { source: "/login", headers: [cdnCache] },
+      { source: "/signup", headers: [cdnCache] },
     ];
   },
 };

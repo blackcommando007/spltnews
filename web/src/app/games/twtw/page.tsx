@@ -1,15 +1,16 @@
 import Link from "next/link";
+import { AdminAddGameButton } from "@/components/AdminAddGameButton";
 import { TwtwQuiz } from "@/components/TwtwQuiz";
-import { getTwtwEditions } from "@/lib/seed";
+import { fetchTwtwEditions } from "@/lib/supabase";
 
 export const revalidate = 21600;
 
-export default function TwtwPage() {
-  const editions = getTwtwEditions();
+export default async function TwtwPage() {
+  const editions = await fetchTwtwEditions();
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/"
           prefetch={false}
@@ -17,9 +18,12 @@ export default function TwtwPage() {
         >
           ← Back to Briefings
         </Link>
-        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-950 dark:text-amber-300">
-          Weekly 10-Q · $0 Client-Side
-        </span>
+        <div className="flex items-center gap-2">
+          <AdminAddGameButton href="/games/twtw/new" label="+ Add New Game" />
+          <span className="rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            Weekly 10-Q Quiz
+          </span>
+        </div>
       </div>
 
       <section className="space-y-1 border-b border-zinc-200 pb-4 dark:border-zinc-800">
@@ -28,8 +32,7 @@ export default function TwtwPage() {
         </h1>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           10 questions testing mechanisms, stakeholder trade-offs, and context
-          from this week&apos;s briefings. Streaks and your 10-week score trend stay
-          in your browser.
+          from this week&apos;s briefings.
         </p>
       </section>
 

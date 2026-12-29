@@ -1,25 +1,23 @@
 import Link from "next/link";
+import { NavbarAuthControls } from "@/components/NavbarAuthControls";
 
 export function Navbar() {
   return (
     <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95">
-      <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
         <Link
           href="/"
           prefetch={false}
           className="flex items-baseline gap-2 font-semibold tracking-tight text-zinc-900 dark:text-zinc-50"
         >
           <span className="text-lg">SPLTNEWS</span>
-          <span className="text-xs font-normal uppercase tracking-widest text-zinc-500">
-            Prism
-          </span>
         </Link>
 
-        <nav className="flex items-center gap-3 text-sm font-medium sm:gap-4">
+        <nav className="flex flex-wrap items-center gap-2.5 text-sm font-medium sm:gap-3.5">
           <Link
             href="/"
             prefetch={false}
-            className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+            className="text-xs font-semibold text-zinc-600 transition-colors hover:text-zinc-950 sm:text-sm dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             Briefings
           </Link>
@@ -37,6 +35,7 @@ export function Navbar() {
           >
             TWTW Quiz
           </Link>
+          <NavbarAuthControls />
         </nav>
       </div>
     </header>

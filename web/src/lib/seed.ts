@@ -19,6 +19,8 @@ export interface Briefing {
   dek: string;
   domains: string[];
   regions: string[];
+  tags?: string[];
+  image_url?: string | null;
   body: BriefingBody;
   include_gen_z_implications: boolean;
   gen_z_implications: string | null;
@@ -82,8 +84,10 @@ export interface ClusterGroup {
 }
 
 export interface ClusterPuzzle {
+  id?: string;
   puzzle_id: string;
   date: string;
+  publish_at?: string;
   title: string;
   tiles: string[];
   groups: ClusterGroup[];
@@ -103,9 +107,11 @@ export interface TwtwQuestion {
 }
 
 export interface TwtwEdition {
+  id?: string;
   edition_id: string;
   week_label: string;
   date: string;
+  publish_at?: string;
   title: string;
   questions: TwtwQuestion[];
   is_mock?: boolean;
@@ -153,12 +159,38 @@ export function getFacetBreakdown(storyId: string): FacetBreakdown | undefined {
   return undefined;
 }
 
+const SEED_CLUSTER_UUIDS: Record<string, string> = {
+  mock_clusters_001: "11111111-1111-4111-8111-000000000001",
+  mock_clusters_002: "11111111-1111-4111-8111-000000000002",
+};
+
+const SEED_TWTW_UUIDS: Record<string, string> = {
+  mock_twtw_2026_w52: "22222222-2222-4222-8222-000000000001",
+};
+
 export function getClusterPuzzles(): ClusterPuzzle[] {
-  return seed.briefing_clusters_puzzles;
+  return seed.briefing_clusters_puzzles.map((p) => ({
+    ...p,
+    id: p.id ?? SEED_CLUSTER_UUIDS[p.puzzle_id],
+  }));
 }
 
 export function getTwtwEditions(): TwtwEdition[] {
-  return seed.twtw_editions ?? [];
+  return (seed.twtw_editions ?? []).map((ed) => ({
+    ...ed,
+    id: ed.id ?? SEED_TWTW_UUIDS[ed.edition_id],
+  }));
+}
+
+export function formatPublishedDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Singapore",
+  });
 }
 
 export function formatMechanismLabel(mechanism: string | null): string {

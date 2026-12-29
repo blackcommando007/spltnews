@@ -1,5 +1,5 @@
 /**
- * Centralized TypeScript LLM router for SPLTNEWS (Project Prism).
+ * Centralized TypeScript LLM router for SPLTNEWS.
  *
  * Mirrors `lib/model_router.py`:
  * - Reads `GEMINI_API_KEY` strictly from the server environment.

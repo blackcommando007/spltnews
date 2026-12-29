@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { DebateFacetsContext } from "@/app/api/debate/route";
+import { BriefingVisualHeader } from "@/components/BriefingVisualHeader";
 import { RoundtableDrawer } from "@/components/RoundtableDrawer";
 import { getOutletUrl } from "@/lib/seed";
 import { fetchStaticStoryIds, fetchStoryWithFacets } from "@/lib/supabase";
@@ -25,7 +26,7 @@ export default async function FacetsPage({
   params: Promise<{ story_id: string }>;
 }) {
   const { story_id } = await params;
-  const { briefing, breakdown, isLive } = await fetchStoryWithFacets(story_id);
+  const { briefing, breakdown } = await fetchStoryWithFacets(story_id);
 
   if (!briefing) {
     notFound();
@@ -46,7 +47,7 @@ export default async function FacetsPage({
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/"
           prefetch={false}
@@ -54,50 +55,59 @@ export default async function FacetsPage({
         >
           ← Back to Briefings
         </Link>
+        <a
+          href="#roundtable-debate"
+          className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+        >
+          Challenge This Take · Open Debate Room ↓
+        </a>
       </div>
 
-      <section className="space-y-2 border-b border-zinc-200 pb-5 dark:border-zinc-800">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-          <span className="font-mono uppercase tracking-wide">
-            Orthogonal Stakeholder Facets
-          </span>
-          <span>·</span>
-          <span>{briefing.regions.join(", ")}</span>
-          <span>·</span>
-          {isLive ? (
-            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300">
-              Live
-            </span>
+      <section className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+        <BriefingVisualHeader story={briefing} variant="hero" />
+        <div className="space-y-2.5 p-5 sm:p-7">
+          <div className="text-xs font-semibold tracking-wider text-zinc-500 uppercase">
+            Stakeholder Facets & Debate
+          </div>
+          <h1 className="text-2xl leading-snug font-bold tracking-tight sm:text-3xl">
+            {briefing.headline}
+          </h1>
+          {breakdown ? (
+            <p className="text-sm leading-relaxed font-medium text-zinc-700 sm:text-[15px] dark:text-zinc-300">
+              Central Question: {breakdown.question}
+            </p>
           ) : (
-            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-950 dark:text-amber-300">
-              Mock Seed
-            </span>
+            <p className="text-sm leading-relaxed text-zinc-600 sm:text-[15px] dark:text-zinc-400">
+              {briefing.dek}
+            </p>
           )}
         </div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-          {briefing.headline}
-        </h1>
-        {breakdown && (
-          <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-            Central Question: {breakdown.question}
-          </p>
-        )}
       </section>
 
       {!breakdown ? (
-        <div className="rounded-xl border border-dashed border-zinc-300 bg-white p-8 text-center dark:border-zinc-700 dark:bg-zinc-900">
-          <h2 className="text-base font-semibold">Facets not generated yet</h2>
-          <p className="mt-1 text-sm text-zinc-500">
-            In the mock seed dataset, the 4-Facet matrix is populated for{" "}
-            <Link
-              href="/facets/mock_ai_agents_001"
-              prefetch={false}
-              className="font-medium text-zinc-900 underline dark:text-zinc-100"
-            >
-              AI agents move from demos to supervised office work
-            </Link>
-            .
-          </p>
+        <div className="space-y-6">
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+            <h2 className="text-base font-semibold">Briefing Summary</h2>
+            <p className="mt-2 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
+              {briefing.body.what_happened} {briefing.body.why_it_matters}
+            </p>
+            <p className="mt-3 text-xs text-zinc-500">
+              Full four-stakeholder Facet citations for this story are still
+              being compiled. Jump into{" "}
+              <a
+                href="#roundtable-debate"
+                className="font-semibold text-zinc-900 underline underline-offset-2 dark:text-zinc-100"
+              >
+                The Roundtable — Devil&apos;s Advocate
+              </a>{" "}
+              below to challenge this briefing now.
+            </p>
+          </div>
+
+          <RoundtableDrawer
+            storyId={briefing.story_id}
+            facetsContext={facetsContext}
+          />
         </div>
       ) : (
         <>

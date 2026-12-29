@@ -1,15 +1,16 @@
 import Link from "next/link";
+import { AdminAddGameButton } from "@/components/AdminAddGameButton";
 import { ClustersGame } from "@/components/ClustersGame";
-import { getClusterPuzzles } from "@/lib/seed";
+import { fetchClusterPuzzles } from "@/lib/supabase";
 
 export const revalidate = 21600;
 
-export default function ClustersPage() {
-  const puzzles = getClusterPuzzles();
+export default async function ClustersPage() {
+  const puzzles = await fetchClusterPuzzles();
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/"
           prefetch={false}
@@ -17,9 +18,12 @@ export default function ClustersPage() {
         >
           ← Back to Briefings
         </Link>
-        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-950 dark:text-amber-300">
-          Client-Side · $0
-        </span>
+        <div className="flex items-center gap-2">
+          <AdminAddGameButton href="/games/clusters/new" label="+ Add New Game" />
+          <span className="rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            4x4 Briefing Grid
+          </span>
+        </div>
       </div>
 
       <section className="space-y-1 border-b border-zinc-200 pb-4 dark:border-zinc-800">
@@ -28,7 +32,6 @@ export default function ClustersPage() {
         </h1>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           Sort 16 briefing terms into 4 thematic clusters across Tiers 1–4.
-          Streaks and stats stay in your browser.
         </p>
       </section>
 

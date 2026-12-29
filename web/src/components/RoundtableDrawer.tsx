@@ -18,8 +18,6 @@ export interface TranscriptExchange {
   moderatorReply: string;
   stakeholderVoices: StakeholderVoice[];
   socraticQuestion: string;
-  mode: "live" | "fallback";
-  estimatedInputTokens: number;
 }
 
 interface StoredStoryDebate {
@@ -150,7 +148,6 @@ export function RoundtableDrawer({
   facetsContext,
 }: RoundtableDrawerProps) {
   const [isOpen, setIsOpen] = useState(true);
-  const [showRawMindMap, setShowRawMindMap] = useState(false);
   const [debateState, setDebateState] = useState<StoredStoryDebate>({
     turnsUsed: 0,
     exchanges: [],
@@ -167,9 +164,12 @@ export function RoundtableDrawer({
   );
 
   useEffect(() => {
-    setDebateState(loadStoryDebate(storyId));
-    setDraft("");
-    setErrorMsg(null);
+    const frame = window.requestAnimationFrame(() => {
+      setDebateState(loadStoryDebate(storyId));
+      setDraft("");
+      setErrorMsg(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [storyId]);
 
   const turnsRemaining = Math.max(0, MAX_TURNS - debateState.turnsUsed);
@@ -238,8 +238,6 @@ export function RoundtableDrawer({
         moderatorReply: data.moderator_reply,
         stakeholderVoices: data.stakeholder_voices ?? [],
         socraticQuestion: data.socratic_question,
-        mode: data.mode,
-        estimatedInputTokens: data.estimated_input_tokens,
       };
 
       const nextState: StoredStoryDebate = {
@@ -270,21 +268,22 @@ export function RoundtableDrawer({
 
   return (
     <section
-      aria-label="The Roundtable Co-STORM Debate Room"
-      className="rounded-xl border border-zinc-300 bg-white shadow-xs dark:border-zinc-700 dark:bg-zinc-900"
+      id="roundtable-debate"
+      aria-label="The Roundtable — Devil's Advocate"
+      className="scroll-mt-20 rounded-xl border-2 border-zinc-900/15 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
-        <div className="space-y-0.5">
+        <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded bg-zinc-900 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-white dark:bg-zinc-100 dark:text-zinc-900">
-              The Roundtable · Co-STORM
+              Interactive Debate Room
             </span>
-            <span className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-              Anti-Sycophancy · &lt;800 tok/turn
+            <span className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+              {MAX_TURNS} turns per story
             </span>
           </div>
-          <h2 className="text-base font-bold tracking-tight sm:text-lg">
-            Stress-Test Your Stance Against Stakeholder Facets
+          <h2 className="text-lg font-bold tracking-tight sm:text-xl">
+            The Roundtable — Devil&apos;s Advocate
           </h2>
         </div>
 
@@ -312,7 +311,7 @@ export function RoundtableDrawer({
             onClick={() => setIsOpen((prev) => !prev)}
             className="rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            {isOpen ? "Hide Drawer" : "Open Drawer"}
+            {isOpen ? "Collapse" : "Open Debate Room"}
           </button>
         </div>
       </div>
@@ -320,12 +319,13 @@ export function RoundtableDrawer({
       {isOpen && (
         <div className="space-y-5 p-5">
           <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-            A Socratic Moderator and Devil&apos;s Advocate stakeholders test your
-            claim against competing Facets—never validating weak premises. Strict{" "}
+            Pick a stakeholder take or enter your own argument. A Socratic
+            Moderator and Devil&apos;s Advocate voices will challenge your
+            premise with concrete trade-offs —{" "}
             <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-              {MAX_TURNS}-turn cap
-            </span>{" "}
-            stored locally in your browser.
+              {MAX_TURNS} turns per story
+            </span>
+            .
           </p>
 
           {/* 3 Pre-Seeded Clickable Debate Starters */}
@@ -369,11 +369,7 @@ export function RoundtableDrawer({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="rounded bg-zinc-200 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200">
-                      Turn {ex.turn} of {MAX_TURNS} · Your Premise
-                    </span>
-                    <span className="font-mono text-[10px] text-zinc-400">
-                      ~{ex.estimatedInputTokens} in-tokens ·{" "}
-                      {ex.mode === "live" ? "Gemini Router" : "Deterministic Co-STORM"}
+                      Turn {ex.turn} of {MAX_TURNS} · Your Take
                     </span>
                   </div>
 
@@ -439,72 +435,62 @@ export function RoundtableDrawer({
             </div>
           )}
 
-          {/* Compact Co-STORM Mind Map */}
+          {/* Debate Argument Map */}
           <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-950/60">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
-                Co-STORM Debate Mind Map
+                Debate Argument Map
               </h3>
-              <button
-                type="button"
-                onClick={() => setShowRawMindMap((prev) => !prev)}
-                className="font-mono text-[11px] font-medium text-zinc-500 underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100"
-              >
-                {showRawMindMap ? "Structured View" : "Inspect JSON"}
-              </button>
+              <span className="text-[11px] text-zinc-400">
+                Progress saved automatically
+              </span>
             </div>
 
-            {showRawMindMap ? (
-              <pre className="mt-2.5 overflow-x-auto rounded-lg border border-zinc-200 bg-white p-3 font-mono text-[11px] leading-relaxed text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200">
-                {JSON.stringify(debateState.mindMap, null, 2)}
-              </pre>
-            ) : (
-              <div className="mt-2.5 space-y-2.5 text-xs">
-                <div>
-                  <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                    Current User Stance:{" "}
-                  </span>
-                  <span className="text-zinc-600 dark:text-zinc-400">
-                    {debateState.mindMap.user_stance}
-                  </span>
+            <div className="mt-2.5 space-y-2.5 text-xs">
+              <div>
+                <span className="font-semibold text-zinc-700 dark:text-zinc-300">
+                  Your Current Stance:{" "}
+                </span>
+                <span className="text-zinc-600 dark:text-zinc-400">
+                  {debateState.mindMap.user_stance}
+                </span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                    Grounded Claims
+                  </div>
+                  {debateState.mindMap.resolved_claims.length === 0 ? (
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      Updates after your first turn.
+                    </p>
+                  ) : (
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-zinc-700 dark:text-zinc-300">
+                      {debateState.mindMap.resolved_claims.map((claim, i) => (
+                        <li key={i}>{claim}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-                      Grounded / Resolved Claims
-                    </div>
-                    {debateState.mindMap.resolved_claims.length === 0 ? (
-                      <p className="mt-1 text-[11px] text-zinc-400">
-                        Populates after Turn 1.
-                      </p>
-                    ) : (
-                      <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-zinc-700 dark:text-zinc-300">
-                        {debateState.mindMap.resolved_claims.map((claim, i) => (
-                          <li key={i}>{claim}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
 
-                  <div className="rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-400">
-                      Open Rebuttals & Trade-Offs
-                    </div>
-                    {debateState.mindMap.open_rebuttals.length === 0 ? (
-                      <p className="mt-1 text-[11px] text-zinc-400">
-                        Unanswered stakeholder counter-claims appear here.
-                      </p>
-                    ) : (
-                      <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-zinc-700 dark:text-zinc-300">
-                        {debateState.mindMap.open_rebuttals.map((reb, i) => (
-                          <li key={i}>{reb}</li>
-                        ))}
-                      </ul>
-                    )}
+                <div className="rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-400">
+                    Open Rebuttals & Trade-Offs
                   </div>
+                  {debateState.mindMap.open_rebuttals.length === 0 ? (
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      Unanswered stakeholder counter-claims appear here.
+                    </p>
+                  ) : (
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] text-zinc-700 dark:text-zinc-300">
+                      {debateState.mindMap.open_rebuttals.map((reb, i) => (
+                        <li key={i}>{reb}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
-            )}
+            </div>
           </div>
 
           {errorMsg && (
@@ -520,10 +506,10 @@ export function RoundtableDrawer({
                 5-Turn Roundtable Cap Reached for This Story
               </div>
               <p className="mt-1 leading-relaxed">
-                SPLTNEWS caps each article debate at {MAX_TURNS} turns to prevent
-                endless sycophantic loops and keep you anchored to verified
-                stakeholder trade-offs. Review your Mind Map above or inspect the
-                cited source chunks below.
+                SPLTNEWS keeps each story debate to {MAX_TURNS} focused turns so
+                every exchange stays anchored to verified stakeholder trade-offs.
+                Review your argument map above or explore the cited source chunks
+                below.
               </p>
             </div>
           ) : (
