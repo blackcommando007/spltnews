@@ -18,7 +18,7 @@ from pipeline.models import (
     SignificanceResult,
     validate_facet_citations,
 )
-from pipeline.score_stage1 import run_stage1
+from pipeline.score_stage1 import normalize_incoherent_payload, run_stage1
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SEED_PATH = REPO_ROOT / "data" / "seed_mock_data.json"
@@ -123,3 +123,95 @@ def test_stage1_dry_run_without_api_key(
     results = run_stage1(output_path=out_file, dry_run=True)
     assert len(results) >= 1
     assert out_file.exists()
+
+
+def test_incoherent_cluster_clamping_and_malformed_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_incoherent = {
+        "cluster_id": "dryrun_us_001",
+        "coherent": False,
+        "sub_scores": {
+            "reach": 2,
+            "consequence": 2,
+            "youth_structural_relevance": 1,
+            "evidence_quality": 1,
+            "durability_and_novelty": 1,
+        },
+        "significance_score": 7,
+        "decision": "hold_for_more_evidence",
+        "primary_domains": ["Geopolitics"],
+        "primary_regions": ["US"],
+        "rationale": "Mixed regional bucket covering unrelated US stories.",
+        "evidence_chunk_ids": ["axios_01:S1"],
+        "missing_evidence": [],
+        "duplicate_of_story_id": None,
+    }
+    clamped = normalize_incoherent_payload(raw_incoherent)
+    validated = SignificanceResult.model_validate(clamped)
+    assert not validated.coherent
+    assert validated.significance_score == 3
+    assert validated.sub_scores.total == 3
+    assert validated.decision.value == "reject"
+
+    # Verify run_stage1 skips a malformed cluster instead of aborting the batch.
+    clusters_file = tmp_path / "clusters.json"
+    clusters_file.write_text(
+        json.dumps(
+            {
+                "candidate_clusters": [
+                    {"cluster_id": "bad_cluster", "items": []},
+                    {
+                        "cluster_id": "good_cluster",
+                        "regions": ["SG"],
+                        "domains": ["AI"],
+                        "items": [
+                            {
+                                "source_id": "cna_01",
+                                "outlet": "CNA",
+                                "region": "SG",
+                                "bias_prior": 0.1,
+                                "title": "Valid item",
+                                "summary": "Valid summary",
+                                "chunk_ids": ["cna_01:S1"],
+                            }
+                        ],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def _fake_score(cluster: dict[str, Any], **_kwargs: Any) -> SignificanceResult:
+        if cluster["cluster_id"] == "bad_cluster":
+            return SignificanceResult.model_validate({"cluster_id": "bad_cluster"})
+        return SignificanceResult.model_validate(
+            {
+                "cluster_id": "good_cluster",
+                "coherent": True,
+                "sub_scores": {
+                    "reach": 2,
+                    "consequence": 2,
+                    "youth_structural_relevance": 1,
+                    "evidence_quality": 1,
+                    "durability_and_novelty": 1,
+                },
+                "significance_score": 7,
+                "decision": "publish",
+                "primary_domains": ["AI"],
+                "primary_regions": ["SG"],
+                "rationale": "Valid cluster.",
+                "evidence_chunk_ids": ["cna_01:S1"],
+                "missing_evidence": [],
+                "duplicate_of_story_id": None,
+            }
+        )
+
+    monkeypatch.setattr("pipeline.score_stage1.score_cluster", _fake_score)
+    out_file = tmp_path / "out.json"
+    kept = run_stage1(clusters_path=clusters_file, output_path=out_file, dry_run=True)
+    assert len(kept) == 1
+    assert kept[0].cluster_id == "good_cluster"
+    written = json.loads(out_file.read_text(encoding="utf-8"))
+    assert written["skipped_count"] == 1

@@ -2,6 +2,7 @@
   "dry_run": true,
   "used_synthetic_fallback": true,
   "scored_count": 1,
+  "skipped_count": 0,
   "publish_count": 1,
   "results": [
     {
@@ -32,5 +33,6 @@
       "missing_evidence": [],
       "duplicate_of_story_id": null
     }
-  ]
+  ],
+  "skipped_clusters": []
 }

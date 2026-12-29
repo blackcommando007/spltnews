@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import re
 import sys
 from pathlib import Path
 from typing import Any
+
+from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -27,11 +30,21 @@ from pipeline.models import (  # noqa: E402
     validate_significance_citations,
 )
 
+logger = logging.getLogger(__name__)
+
 CLUSTERS_PATH = REPO_ROOT / "data" / "sample_clusters.json"
 PROMPTS_PATH = REPO_ROOT / ".agent" / "context" / "prompt_templates.md"
 SCORED_OUTPUT_PATH = REPO_ROOT / "data" / "stage1_scores.json"
 
 _CODE_BLOCK_RE = re.compile(r"```text\n(.*?)\n```", re.DOTALL)
+_SUB_SCORE_KEYS = (
+    "reach",
+    "consequence",
+    "youth_structural_relevance",
+    "evidence_quality",
+    "durability_and_novelty",
+)
+_INCOHERENT_MAX_SCORE = 3
 
 
 def load_stage1_prompts(md_path: Path = PROMPTS_PATH) -> tuple[str, str]:
@@ -86,6 +99,39 @@ def _strip_json_fences(raw: str) -> str:
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
     return cleaned.strip()
+
+
+def normalize_incoherent_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Clamp incoherent cluster scores to <= 3 while keeping sub_scores sum consistent.
+
+    When an LLM marks a multi-topic bucket `"coherent": false` yet assigns raw
+    sub-scores summing above 3, clamp `sub_scores` deterministically so their
+    sum is `<= 3`, sync `significance_score`, and enforce `decision="reject"`.
+    """
+    if payload.get("coherent") is not False:
+        return payload
+
+    normalized = dict(payload)
+    raw_sub = normalized.get("sub_scores")
+    if isinstance(raw_sub, dict) and all(
+        isinstance(raw_sub.get(k), int) and not isinstance(raw_sub.get(k), bool)
+        for k in _SUB_SCORE_KEYS
+    ):
+        clamped_sub: dict[str, int] = {
+            k: max(0, min(2, int(raw_sub[k]))) for k in _SUB_SCORE_KEYS
+        }
+        # Decrement largest sub-scores in reverse rubric priority until sum <= 3.
+        while sum(clamped_sub.values()) > _INCOHERENT_MAX_SCORE:
+            target_key = max(
+                reversed(_SUB_SCORE_KEYS), key=lambda k: clamped_sub[k]
+            )
+            clamped_sub[target_key] -= 1
+
+        normalized["sub_scores"] = clamped_sub
+        normalized["significance_score"] = sum(clamped_sub.values())
+
+    normalized["decision"] = "reject"
+    return normalized
 
 
 def _build_dry_run_response(cluster: dict[str, Any]) -> str:
@@ -188,7 +234,11 @@ def score_cluster(
             response_mime_type="application/json",
         )
 
-    result = SignificanceResult.model_validate_json(_strip_json_fences(raw_json))
+    parsed = json.loads(_strip_json_fences(raw_json))
+    if isinstance(parsed, dict):
+        parsed = normalize_incoherent_payload(parsed)
+
+    result = SignificanceResult.model_validate(parsed)
     return validate_significance_citations(result, allowed_chunks)
 
 
@@ -208,21 +258,29 @@ def run_stage1(
         used_synthetic = True
 
     results: list[SignificanceResult] = []
+    skipped_clusters: list[dict[str, str]] = []
     for cluster in clusters:
-        scored = score_cluster(
-            cluster,
-            system_prompt=system_prompt,
-            user_template=user_template,
-            dry_run=dry_run,
-        )
-        results.append(scored)
+        cid = str(cluster.get("cluster_id", "<unknown>"))
+        try:
+            scored = score_cluster(
+                cluster,
+                system_prompt=system_prompt,
+                user_template=user_template,
+                dry_run=dry_run,
+            )
+            results.append(scored)
+        except (ValidationError, ValueError, json.JSONDecodeError) as exc:
+            logger.warning("Skipping malformed Stage 1 score for cluster %s: %s", cid, exc)
+            skipped_clusters.append({"cluster_id": cid, "error": str(exc)})
 
     output_payload = {
         "dry_run": dry_run,
         "used_synthetic_fallback": used_synthetic,
         "scored_count": len(results),
+        "skipped_count": len(skipped_clusters),
         "publish_count": sum(1 for r in results if r.should_publish),
         "results": [r.model_dump(mode="json") for r in results],
+        "skipped_clusters": skipped_clusters,
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(output_payload, indent=2), encoding="utf-8")
@@ -230,6 +288,7 @@ def run_stage1(
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description="SPLTNEWS Stage 1 Significance Scorer")
     parser.add_argument(
         "--clusters",
