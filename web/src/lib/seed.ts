@@ -90,10 +90,32 @@ export interface ClusterPuzzle {
   is_mock?: boolean;
 }
 
+export interface TwtwQuestion {
+  id: string;
+  domain: string;
+  region: string;
+  prompt: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+  related_label: string;
+  related_href: string;
+}
+
+export interface TwtwEdition {
+  edition_id: string;
+  week_label: string;
+  date: string;
+  title: string;
+  questions: TwtwQuestion[];
+  is_mock?: boolean;
+}
+
 interface SeedData {
   briefings: Briefing[];
   facet_breakdown: FacetBreakdown;
   briefing_clusters_puzzles: ClusterPuzzle[];
+  twtw_editions: TwtwEdition[];
 }
 
 const seed = rawSeed as SeedData;
@@ -133,6 +155,10 @@ export function getFacetBreakdown(storyId: string): FacetBreakdown | undefined {
 
 export function getClusterPuzzles(): ClusterPuzzle[] {
   return seed.briefing_clusters_puzzles;
+}
+
+export function getTwtwEditions(): TwtwEdition[] {
+  return seed.twtw_editions ?? [];
 }
 
 export function formatMechanismLabel(mechanism: string | null): string {

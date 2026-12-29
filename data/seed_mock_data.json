@@ -566,5 +566,176 @@
       ],
       "title": "Matchday across four sports"
     }
+  ],
+  "twtw_editions": [
+    {
+      "edition_id": "mock_twtw_2026_w52",
+      "week_label": "2026 · Week 52",
+      "date": "2026-12-29",
+      "title": "This Week That Was: Supervised Agents, S$NEER & Transfer Clauses",
+      "is_mock": true,
+      "questions": [
+        {
+          "id": "twtw_w52_q01",
+          "domain": "AI",
+          "region": "US / SG / EU",
+          "prompt": "What distinguishes the newly deployed workplace AI agents from standard single-prompt chatbots in this week's briefing?",
+          "options": [
+            "They break a goal into multi-step tasks across workplace apps under human supervision",
+            "They run autonomously with zero human approval or audit logs",
+            "They replace neural language models with deterministic spreadsheet macros",
+            "They are restricted exclusively to offline university servers"
+          ],
+          "correct_index": 0,
+          "explanation": "The briefing highlights a shift from one-prompt chat replies to systems that plan multi-step workflows across workplace apps and report back for human approval.",
+          "related_label": "AI agents move from demos to supervised office work",
+          "related_href": "/facets/mock_ai_agents_001"
+        },
+        {
+          "id": "twtw_w52_q02",
+          "domain": "Technology",
+          "region": "Global",
+          "prompt": "As software firms roll out multi-step AI agents, where is the core operational bottleneck shifting?",
+          "options": [
+            "From cloud storage capacity to keyboard typing speed",
+            "From generating text or code to verifying multi-step outputs",
+            "From hiring domain specialists to writing longer chat prompts",
+            "From enterprise permissions to consumer social-media distribution"
+          ],
+          "correct_index": 1,
+          "explanation": "Because errors can propagate across several steps before a human notices, audit trails, permissions, and verification tests become as commercially important as raw generation.",
+          "related_label": "AI agents move from demos to supervised office work",
+          "related_href": "/facets/mock_ai_agents_001"
+        },
+        {
+          "id": "twtw_w52_q03",
+          "domain": "AI Policy",
+          "region": "EU",
+          "prompt": "In Facet 1 (Regulators and policymakers), how are regulators considering treating actions taken by a deployed AI agent?",
+          "options": [
+            "As legal force majeure with no corporate accountability",
+            "As the personal liability of entry-level interns only",
+            "As the responsibility of the deploying firm, with auditability required at scale",
+            "As exempt from oversight whenever productivity speed gains exceed 10%"
+          ],
+          "correct_index": 2,
+          "explanation": "Cited chunk [politico_eu_01:S2] notes regulators are considering attributing an agent's actions directly to the deploying firm so accountability scales with deployment.",
+          "related_label": "Stakeholder Facet 1: Regulators and policymakers",
+          "related_href": "/facets/mock_ai_agents_001"
+        },
+        {
+          "id": "twtw_w52_q04",
+          "domain": "Labour & Gen Z",
+          "region": "SG / Global",
+          "prompt": "How do employers and worker representatives frame the Gen Z impact of workplace AI agents across Facet 2?",
+          "options": [
+            "Routine tasks will expand entry-level headcount without changing required skills",
+            "All universities have agreed on a permanent total ban on AI tools",
+            "Agents only affect senior executives and leave first jobs untouched",
+            "Routine tasks automate first, shifting internships toward supervised workflows and verification while raising hiring concerns"
+          ],
+          "correct_index": 3,
+          "explanation": "Worker representatives warn routine task automation could shrink entry-level hiring ([ndtv_01:S4]), while employers say internships will test supervised agent workflows and judgement ([cna_02:S4]).",
+          "related_label": "Stakeholder Facet 2: Students and entry-level workers",
+          "related_href": "/facets/mock_ai_agents_001"
+        },
+        {
+          "id": "twtw_w52_q05",
+          "domain": "AI Safety",
+          "region": "EU / Global",
+          "prompt": "Why do technical experts and civil-society auditors in Facet 4 argue single-answer accuracy benchmarks fall short for AI agents?",
+          "options": [
+            "Single-answer benchmarks take too much electricity to run",
+            "Errors can compound across sequential steps before a person catches them, and benchmarks lag real workplace use",
+            "Vendors refuse to market speed gains in coding or research",
+            "Investors no longer fund evaluation or permission tooling"
+          ],
+          "correct_index": 1,
+          "explanation": "Technical experts ([dw_01:S2], [guardian_01:S3]) point out that compounding errors across multi-step workflows make static single-turn accuracy an incomplete safety measure.",
+          "related_label": "Stakeholder Facet 4: Technical experts & auditors",
+          "related_href": "/facets/mock_ai_agents_001"
+        },
+        {
+          "id": "twtw_w52_q06",
+          "domain": "Macroeconomics",
+          "region": "SG",
+          "prompt": "Unlike most central banks that set a headline short-term interest rate, what is Singapore's primary monetary policy lever?",
+          "options": [
+            "The Singapore dollar's trade-weighted exchange-rate policy band (S$NEER)",
+            "A fixed peg solely to the euro",
+            "Quarterly caps on commercial bank mortgage approvals",
+            "Direct price controls on all domestic restaurant menus"
+          ],
+          "correct_index": 0,
+          "explanation": "Singapore manages monetary policy primarily by steering the trade-weighted Singapore dollar nominal effective exchange rate (S$NEER) band.",
+          "related_label": "Singapore holds policy steady as inflation cools unevenly",
+          "related_href": "/facets/mock_sg_macro_001"
+        },
+        {
+          "id": "twtw_w52_q07",
+          "domain": "Macroeconomics",
+          "region": "SG",
+          "prompt": "What inflation balance led Singapore's central bank to hold its policy band unchanged in the macro briefing?",
+          "options": [
+            "Both imported energy prices and domestic rents fell below zero",
+            "Imported inflation spiked sharply while domestic wages collapsed",
+            "Imported inflation had eased, while domestic services prices remained firm",
+            "Global commodity markets closed for an extended holiday"
+          ],
+          "correct_index": 2,
+          "explanation": "Keeping the S$NEER stance steady balances softer imported price pressures against sticky domestic services inflation.",
+          "related_label": "Singapore holds policy steady as inflation cools unevenly",
+          "related_href": "/facets/mock_sg_macro_001"
+        },
+        {
+          "id": "twtw_w52_q08",
+          "domain": "Markets & Trade",
+          "region": "SG / CN / US",
+          "prompt": "What trade-off does a relatively firm Singapore dollar create if neighbouring regional currencies weaken?",
+          "options": [
+            "It automatically doubles imported food and fuel bills",
+            "It eliminates all foreign exchange trading in Asia",
+            "It forces domestic universities to freeze tuition immediately",
+            "It helps contain imported costs but can squeeze exporters and tourism-facing firms"
+          ],
+          "correct_index": 3,
+          "explanation": "A strong currency dampens imported food, energy, and travel costs for residents, but makes local exports and visitor spending relatively pricier abroad.",
+          "related_label": "Singapore holds policy steady as inflation cools unevenly",
+          "related_href": "/facets/mock_sg_macro_001"
+        },
+        {
+          "id": "twtw_w52_q09",
+          "domain": "Gen Z Macro",
+          "region": "SG / Global",
+          "prompt": "Why does the macro briefing warn new graduates that eventual monetary policy easing would only be 'half the story'?",
+          "options": [
+            "Central bank announcements never affect borrowing costs or rents",
+            "If easing comes because growth weakens, cheaper money can arrive alongside a tougher first-job market",
+            "Currency policy only applies to retired bondholders",
+            "Lower global rates guarantee higher starting salaries across every sector"
+          ],
+          "correct_index": 1,
+          "explanation": "When policy eases in response to slowing growth, softer financing costs often coincide with weaker graduate and internship hiring.",
+          "related_label": "Singapore holds policy steady as inflation cools unevenly",
+          "related_href": "/facets/mock_sg_macro_001"
+        },
+        {
+          "id": "twtw_w52_q10",
+          "domain": "Sports & Editorial",
+          "region": "UK / EU",
+          "prompt": "In Northbridge United's transfer briefing, how did the selling club keep future upside—and why did SPLTNEWS omit the Gen Z Implications block?",
+          "options": [
+            "Via a sell-on clause; omitted because routine sports transfers lack a structural youth policy, labour, or macro mechanism",
+            "Via stadium naming rights; omitted to save word count above 1,000 words",
+            "Via a loan-back swap; omitted because UK stories never include youth context",
+            "Via broadcasting royalties; omitted due to missing source citations"
+          ],
+          "correct_index": 0,
+          "explanation": "The selling club retained a sell-on clause on any future move, and SPLTNEWS strictly omits 'What This Means for Us' for routine transfers without structural Gen Z impact.",
+          "related_label": "Northbridge United sign fictional winger on four-year deal",
+          "related_href": "/facets/mock_sports_transfer_001"
+        }
+      ]
+    }
   ]
 }

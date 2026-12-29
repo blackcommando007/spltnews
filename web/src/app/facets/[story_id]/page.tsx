@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { DebateFacetsContext } from "@/app/api/debate/route";
+import { RoundtableDrawer } from "@/components/RoundtableDrawer";
 import { getOutletUrl } from "@/lib/seed";
 import { fetchStaticStoryIds, fetchStoryWithFacets } from "@/lib/supabase";
 
@@ -28,6 +30,19 @@ export default async function FacetsPage({
   if (!briefing) {
     notFound();
   }
+
+  const facetsContext: DebateFacetsContext = {
+    headline: briefing.headline,
+    summary: `${briefing.dek} ${briefing.body.what_happened} ${briefing.body.why_it_matters}`.trim(),
+    question: breakdown?.question,
+    facets: (breakdown?.facets ?? []).map((f) => ({
+      stakeholder: f.stakeholder,
+      stance_summary: f.stance_summary,
+      key_claim: f.claims[0]?.claim_text,
+      counterpoint: f.strongest_counterpoint?.counterpoint_text ?? null,
+    })),
+    disagreements: (breakdown?.points_of_disagreement ?? []).map((d) => d.text),
+  };
 
   return (
     <div className="space-y-6">
@@ -254,6 +269,11 @@ export default async function FacetsPage({
               </ul>
             </section>
           )}
+
+          <RoundtableDrawer
+            storyId={briefing.story_id}
+            facetsContext={facetsContext}
+          />
 
           {breakdown.source_chunks.length > 0 && (
             <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">

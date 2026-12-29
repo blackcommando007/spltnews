@@ -15,7 +15,7 @@ export function Navbar() {
           </span>
         </Link>
 
-        <nav className="flex items-center gap-4 text-sm font-medium">
+        <nav className="flex items-center gap-3 text-sm font-medium sm:gap-4">
           <Link
             href="/"
             prefetch={false}
@@ -29,6 +29,13 @@ export function Navbar() {
             className="rounded-full bg-zinc-900 px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
           >
             Clusters
+          </Link>
+          <Link
+            href="/games/twtw"
+            prefetch={false}
+            className="rounded-full border border-zinc-300 px-3 py-1 text-xs font-semibold text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            TWTW Quiz
           </Link>
         </nav>
       </div>

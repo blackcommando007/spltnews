@@ -1,24 +1,24 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
-- **Phase 5B (Live Vercel Verification & First Ingestion Run):** [DONE] (2026-12-29) — live URL: `https://spltnews.vercel.app`
+- **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
-- **Live Vercel Production Headers Verified (FOT/FDT CDN Safe):**
-  - `https://spltnews.vercel.app/` -> `HTTP/2 200`, `cache-control: public, s-maxage=21600, stale-while-revalidate=86400`, `x-vercel-cache: PRERENDER`
-  - `https://spltnews.vercel.app/games/clusters` -> `HTTP/2 200`, `cache-control: public, s-maxage=21600, stale-while-revalidate=86400`, `x-vercel-cache: PRERENDER`
-  - `https://spltnews.vercel.app/facets/mock_ai_agents_001` -> `HTTP/2 200`, `cache-control: public, s-maxage=21600, stale-while-revalidate=86400`, `x-vercel-cache: PRERENDER`
-  - `https://spltnews.vercel.app/facets/story-us-chip-export-2026` -> `HTTP/2 404` (ID not seeded yet; carries the same `cache-control: public, s-maxage=21600, stale-while-revalidate=86400` header)
-- **First Live GitHub Actions Run Triggered & Diagnosed:**
-  - Triggered `workflow_dispatch` on `ingest.yml` -> run `52477471999`.
-  - Passed: `Set up job`, `Checkout repository`, `Set up Python 3.11`, `Install pipeline dependencies`.
-  - Failed in `Run 4-Stage SPLTNEWS Pipeline` with Google AI Studio `404 NOT_FOUND`: `models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite`.
-- **Fix Committed Locally (`f7b8db1`):**
-  - Upgraded `DEFAULT_MODEL` in `lib/model_router.py` (and `AGENTS.md` + `ADR-016` in `.agent/DECISIONS.md`) from `gemini-2.5-flash-lite` to `gemini-3.5-flash-lite`.
-  - Note: `git push origin main` returned `403` from this environment's git credential helper; push commit `f7b8db1` locally and re-run `ingest.yml` (or set `GEMINI_MODEL=gemini-3.5-flash-lite` in GitHub Actions Secrets/Vars).
+- **The Roundtable — Anti-Sycophancy Debate API (`web/src/lib/modelRouter.ts`, `web/src/app/api/debate/route.ts`):**
+  - Centralized Google AI Studio calls in `web/src/lib/modelRouter.ts` reading `GEMINI_API_KEY` and defaulting to `gemini-3.5-flash-lite` (`GEMINI_MODEL` override).
+  - Enforced `<800` input tokens/turn budget (compact briefing summary + stakeholder Facets + recent 2 turns, stripped of raw HTML), server-side **5-turn max cap** (`HTTP 429` if `turn > 5`), Co-STORM Socratic Moderator + Counter-Stakeholder/Devil's Advocate voices, JSON Mind Map (`resolved_claims`, `open_rebuttals`, `user_stance`), and deterministic fallback when `GEMINI_API_KEY` is unset.
+- **The Roundtable UI Drawer (`web/src/components/RoundtableDrawer.tsx`, `web/src/app/facets/[story_id]/page.tsx`):**
+  - Mounted below the stakeholder breakdown on `/facets/[story_id]` with 3 clickable Facet-derived debate starters, per-story 5-turn tracking & transcript persistence in `localStorage` (`spltnews_roundtable_v1`), and interactive JSON Mind Map inspection.
+  - Preserved `export const revalidate = 21600;` and `prefetch={false}` across `/facets/[story_id]`.
+- **TWTW 10-Question Weekly Quiz (`web/src/components/TwtwQuiz.tsx`, `web/src/app/games/twtw/page.tsx`, `data/seed_mock_data.json`):**
+  - Added 10-question weekly edition (`mock_twtw_2026_w52`) in `twtw_editions` covering current seed stories & Facets with instant explanations and `<Link prefetch={false}>` back to each related briefing/Facet.
+  - Persisted streaks, weekly scores, and Chart.js 10-week trend history in `localStorage` (`spltnews_twtw_v1`), added WhatsApp/X/clipboard scorecard sharing, and linked `/games/twtw` from `Navbar.tsx`.
+- **Verification Passed:**
+  - `tsc --noEmit` + `npm --prefix web run lint` -> clean (`0` warnings/errors).
+  - `next build web --webpack` -> `/`, `/facets/[story_id]`, `/games/clusters`, and `/games/twtw` all Static/SSG (`Revalidate: 6h`), `/api/debate` Dynamic route compiled cleanly.
+  - `.venv/bin/pytest pipeline/tests/ -q` -> `15 passed`.
 
-## Exact Next Steps — Phase 6
-- **Push `f7b8db1` & re-trigger `ingest.yml`** so the first live `gemini-3.5-flash-lite` run populates Supabase.
-- **Phase 6: The Roundtable (Co-STORM Debate Room) + TWTW 10-Q Weekly Quiz:**
-  - Build the Socratic Moderator + 2–3 stakeholder agent debate room with JSON Mind Map, `<800` input tokens/turn anti-sycophancy cap, and strict **5-turn max cap** per article (`localStorage` + server rate check).
-  - Build the **TWTW (This Week That Was)** 10-Q weekly quiz backed by `localStorage` + Chart.js.
+## Exact Next Steps — Phase 7
+- **Push latest commits (`main`) & trigger `ingest.yml`** so live `gemini-3.5-flash-lite` runs populate Supabase and redeploy Vercel with Phase 6 routes.
+- **Phase 7: FYP 4-Tier Ablations, Co-STORM Evaluation Harness & QLoRA/DPO Scripts (+ Mini-Crossword):**
+  - Load `.agent/context/fyp_rl_pipeline.md` just-in-time and implement the 4-tier ablation evaluation harness and DPO training/export scripts using `eval_logs` and `dpo_pairs`.
