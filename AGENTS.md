@@ -13,7 +13,7 @@
 - **Frontend:** Next.js (App Router), Tailwind CSS, Chart.js -> deployed on Vercel ($0).
 - **Database:** Supabase PostgreSQL (GIN-indexed tags) -> tables: `articles`, `facets`, `eval_logs`, `dpo_pairs`.
 - **Pipeline:** Python 3.11 in GitHub Actions (`0 */6 * * *`), `feedparser`, `trafilatura`, `sentence-transformers`, `cross-encoder/nli-deberta-v3-small`, Pydantic.
-- **LLM Router (`lib/model_router.py`):** Default `gemini-2.5-flash-lite` via Google AI Studio. Never hardcode model strings in business logic.
+- **LLM Router (`lib/model_router.py`):** Default `gemini-3.5-flash-lite` via Google AI Studio. Never hardcode model strings in business logic.
 
 ## 3. Pipeline Gates & Non-Negotiables
 - **Ingestion (Stage 1):** SHA-256 canonical URL dedup + embedding cosine similarity > 0.85 drop (7-day window). 4-step noise filter: drop <250w stubs/gossip, domain relevance gate, 2+ outlet clustering, LLM significance >= 7/10 (graceful empty allowed).

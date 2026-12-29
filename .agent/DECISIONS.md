@@ -75,3 +75,8 @@
 - **Date:** 2026-12-27
 - **Decision:** Aligned `pipeline/db_writer.py`, `web/src/lib/supabase.ts`, `supabase/migrations/001_init.sql`, and `.agent/context/schema.md` with the live `spltnews` Supabase table definitions (`story_id`-keyed `articles`, per-stakeholder `facets` rows, `eval_logs`, and `dpo_pairs`). Updated PostgREST headers to pass `apikey` without `Authorization: Bearer` when using Supabase's modern opaque keys (`sb_secret_*` / `sb_publishable_*`), while keeping `Authorization: Bearer` compatibility for legacy 3-part JWT keys. Added `supabase/migrations/002_grants_and_rls.sql` to grant `service_role` DML on all 4 tables and `anon` read-only `SELECT` + RLS policies strictly on `articles` and `facets` (`eval_logs` and `dpo_pairs` locked down). Removed `cacheComponents: true` from `web/next.config.ts` so Next.js 16 compiles `export const revalidate = 21600;` (`6h` ISR) across `/`, `/facets/[story_id]`, and `/games/clusters`.
 - **Rationale:** Prevents `PGRST204` schema cache mismatches, resolves `42501` role-grant errors with least-privilege RLS, and unblocks Vercel production builds with `6h` static/ISR caching.
+
+## ADR-016: Model Router Default Upgraded to `gemini-3.5-flash-lite`
+- **Date:** 2026-12-29
+- **Decision:** Updated `DEFAULT_MODEL` in `lib/model_router.py` from `gemini-2.5-flash-lite` to `gemini-3.5-flash-lite` (still overridable via `GEMINI_MODEL`).
+- **Rationale:** First live GitHub Actions run (`52477471999`) passed dependency install and Stage 1 RSS ingestion, then returned `404 NOT_FOUND` from Google AI Studio stating `models/gemini-2.5-flash-lite` is no longer available to new users and instructing migration to `models/gemini-3.5-flash-lite`.
