@@ -1,6 +1,7 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
+- **Phase G.2 (104-Feed Global/Sports/Radar Registry, >0.72 Breaking-Event Dedup, 1-Outlet Verified Sports Fallback & Max-2-Per-Region Geographic Balance):** [DONE] (2026-12-30)
 - **Phase G.1 (Domain-Balanced Sports/Tech/Macro Slots, 8-Story Cap, 1-Line Drop Telemetry & Off-Peak `:17` Cron):** [DONE] (2026-12-30)
 - **Phase G (Remove Mock Articles From Production & Verify Real 6-Hour RSS Ingestion):** [DONE] (2026-12-30)
 - **Phase F (Conversational Chat Redesign & High Visibility for the Debate Room):** [DONE] (2026-12-29)
@@ -12,6 +13,10 @@
 - **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
+- **Phase G.2 — 104-Feed Global/Sports/Radar Registry, `> 0.72` Breaking-Event Dedup, 1-Outlet Verified Sports Fallback & Geographic Balance:**
+  - Audited all 15 original `TODO_VERIFY_*` entries in `.agent/context/sources_rss.md` (`HTTP 200` + valid XML): enabled 11 live feeds across SG (`The Straits Times`, `The Business Times`), TW (`Focus Taiwan`, `Taipei Times`, `DIGITIMES Asia`), KR (`Yonhap`, `The Korea Herald`), CN (`Xinhua`, `CGTN`, `Sixth Tone`), and IN (`ET Now` YouTube), keeping 4 unavailable/403 endpoints (`TODAY`, `Taiwan News`, `Korea JoongAng Daily`, `Arirang News`) as `TODO_VERIFY_*`.
+  - Expanded `.agent/context/sources_rss.md` to **104 live-verified enabled feeds** (`89` Open RSS + `15` YouTube Topic Radars; `7` `TODO_VERIFY_*` skipped): added 9 verified YouTube topic radars (`TLDR News Global`, `TLDR Business`, `TLDR News EU`, `TLDR News UK`, `How Money Works`, `Bloomberg Originals`, `Groww`, `StockEdge`, `upGrad` — strictly non-citable topic discovery only), 17 dedicated Sports & league feeds (`The Athletic`, `Formula 1 Official`, `Autosport F1`, plus BBC/Guardian/ESPN feeds for `Premier League`, `La Liga`, `Serie A`, `Bundesliga`, `Champions League`, `Golf`, and `Badminton`), and 24 global regional Open RSS feeds across Middle East & Gulf, South & SE Asia, Africa, Latin America, Spain/Hungary, Canada, and Australia.
+  - Upgraded `pipeline/ingest.py`, `pipeline/score_stage1.py`, `pipeline/generate_stage3.py`, and `.agent/context/prompt_templates.md`: added `> 0.72` cosine / entity-anchor breaking-event cluster merging before Stage 1 and before Stage 3 plus 48h Supabase published-article deduplication, raised `MAX_CANDIDATE_CLUSTERS = 28` with per-lane reservations and a 1-outlet fallback strictly for verified Table 3 sports desks, enforced `MAX_STORIES_PER_PRIMARY_REGION = 2` (`MAX_LIVE_STORIES_PER_RUN = 8` -> 10–20 unique ~400–500w briefings/day), and added `pipeline/tests/test_ingest_diversity.py` (`20/20` tests passing).
 - **Phase G.1 — Domain-Balanced Sports Lane, 8-Story Stage 3 Cap, Explicit Drop Logging & `:17` Cron:**
   - Added 15 verified dedicated Sports Open RSS feeds in `.agent/context/sources_rss.md` (Table 3: BBC Sport Football, Sky Sports Football, ESPN FC, The Guardian Football, CBS Sports Soccer; ESPN NBA, CBS Sports NBA, The Guardian NBA, Yahoo Sports NBA; BBC/Guardian F1; ESPNcricinfo + BBC Cricket; BBC + ESPN Tennis -> `38` total enabled feeds) and calibrated Stage 1 rubric scoring for corroborated multi-outlet sports events.
   - Reserved domain-balanced slots across `sports`, `tech`, `markets`, and `geopolitics` in `pipeline/ingest.py` (`MAX_CANDIDATE_CLUSTERS = 14`), `pipeline/score_stage1.py`, and `pipeline/generate_stage3.py` (`MAX_LIVE_STORIES_PER_RUN = 8`), logged a concise 1-line `[dropped]` reason for every unchosen/failed publish-ready cluster, and parsed `429` `retryDelay` hints in `lib/model_router.py`.

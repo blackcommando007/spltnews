@@ -4,6 +4,12 @@
   "scored_count": 1,
   "skipped_count": 0,
   "publish_count": 1,
+  "publish_by_lane": {
+    "geopolitics": 0,
+    "markets": 0,
+    "tech": 1,
+    "sports": 0
+  },
   "results": [
     {
       "cluster_id": "dryrun_synthetic_001",

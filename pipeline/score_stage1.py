@@ -32,6 +32,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from pipeline.ingest import (  # noqa: E402
     classify_cluster_lane,
+    infer_primary_story_region,
+    is_topic_radar_item,
     select_domain_balanced_entries,
 )
 from pipeline.models import (  # noqa: E402
@@ -54,6 +56,10 @@ _SUB_SCORE_KEYS = (
     "durability_and_novelty",
 )
 _INCOHERENT_MAX_SCORE = 3
+_SINGLE_SOURCE_BOILERPLATE_RE = re.compile(
+    r"\b(?:single[- ]source|single[- ]outlet|one outlet|second outlet|additional outlet|corroborat)\b",
+    re.IGNORECASE,
+)
 
 
 def load_stage1_prompts(md_path: Path = PROMPTS_PATH) -> tuple[str, str]:
@@ -66,10 +72,18 @@ def load_stage1_prompts(md_path: Path = PROMPTS_PATH) -> tuple[str, str]:
     return blocks[0].strip(), blocks[1].strip()
 
 
+def _citable_cluster_items(cluster: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        it
+        for it in cluster.get("items", [])
+        if isinstance(it, dict) and not is_topic_radar_item(it)
+    ]
+
+
 def collect_cluster_chunk_ids(cluster: dict[str, Any]) -> list[str]:
     chunk_ids: list[str] = []
     seen: set[str] = set()
-    for item in cluster.get("items", []):
+    for item in _citable_cluster_items(cluster):
         for cid in item.get("chunk_ids", []):
             if cid not in seen:
                 seen.add(cid)
@@ -78,11 +92,15 @@ def collect_cluster_chunk_ids(cluster: dict[str, Any]) -> list[str]:
 
 
 def render_user_prompt(template: str, cluster: dict[str, Any]) -> str:
-    cluster_payload = {
+    citable_items = _citable_cluster_items(cluster)
+    cluster_payload: dict[str, Any] = {
         "cluster_id": cluster["cluster_id"],
         "headline_candidates": cluster.get("headline_candidates", []),
         "domains": cluster.get("domains", []),
         "regions": cluster.get("regions", []),
+        "verified_sports_single_outlet": bool(
+            cluster.get("verified_sports_single_outlet", False)
+        ),
         "items": [
             {
                 "source_id": it.get("source_id", ""),
@@ -94,9 +112,11 @@ def render_user_prompt(template: str, cluster: dict[str, Any]) -> str:
                 "summary": it.get("summary", ""),
                 "chunk_ids": it.get("chunk_ids", []),
             }
-            for it in cluster.get("items", [])
+            for it in citable_items
         ],
     }
+    if cluster.get("radar_angles"):
+        cluster_payload["radar_angles"] = list(cluster["radar_angles"])[:4]
     return template.replace(
         "{{cluster_json}}", json.dumps(cluster_payload, indent=2)
     )
@@ -111,12 +131,7 @@ def _strip_json_fences(raw: str) -> str:
 
 
 def normalize_incoherent_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Clamp incoherent cluster scores to <= 3 while keeping sub_scores sum consistent.
-
-    When an LLM marks a multi-topic bucket `"coherent": false` yet assigns raw
-    sub-scores summing above 3, clamp `sub_scores` deterministically so their
-    sum is `<= 3`, sync `significance_score`, and enforce `decision="reject"`.
-    """
+    """Clamp incoherent cluster scores to <= 3 while keeping sub_scores sum consistent."""
     if payload.get("coherent") is not False:
         return payload
 
@@ -129,7 +144,6 @@ def normalize_incoherent_payload(payload: dict[str, Any]) -> dict[str, Any]:
         clamped_sub: dict[str, int] = {
             k: max(0, min(2, int(raw_sub[k]))) for k in _SUB_SCORE_KEYS
         }
-        # Decrement largest sub-scores in reverse rubric priority until sum <= 3.
         while sum(clamped_sub.values()) > _INCOHERENT_MAX_SCORE:
             target_key = max(
                 reversed(_SUB_SCORE_KEYS), key=lambda k: clamped_sub[k]
@@ -145,9 +159,10 @@ def normalize_incoherent_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _build_dry_run_response(cluster: dict[str, Any]) -> str:
     """Deterministic mock LLM JSON output used only under --dry-run."""
-    items = cluster.get("items", [])
+    items = _citable_cluster_items(cluster)
     chunk_ids = collect_cluster_chunk_ids(cluster)[:3]
     multi_source = len({it.get("outlet") for it in items if it.get("outlet")}) >= 2
+    verified_sports_fallback = bool(cluster.get("verified_sports_single_outlet", False))
 
     if multi_source and chunk_ids:
         sub_scores = {
@@ -159,6 +174,16 @@ def _build_dry_run_response(cluster: dict[str, Any]) -> str:
         }
         decision = "publish"
         missing_evidence: list[str] = []
+    elif verified_sports_fallback and chunk_ids:
+        sub_scores = {
+            "reach": 2,
+            "consequence": 2,
+            "youth_structural_relevance": 1,
+            "evidence_quality": 1,
+            "durability_and_novelty": 1,
+        }
+        decision = "publish"
+        missing_evidence = []
     else:
         sub_scores = {
             "reach": 1,
@@ -277,6 +302,16 @@ def score_cluster(
                 parsed[list_key] = list(
                     dict.fromkeys(str(x).strip() for x in parsed[list_key] if str(x).strip())
                 )
+
+        if cluster.get("verified_sports_single_outlet") and isinstance(
+            parsed.get("missing_evidence"), list
+        ):
+            parsed["missing_evidence"] = [
+                m
+                for m in parsed["missing_evidence"]
+                if not _SINGLE_SOURCE_BOILERPLATE_RE.search(str(m))
+            ]
+
         raw_sub = parsed.get("sub_scores")
         if isinstance(raw_sub, dict) and all(
             isinstance(raw_sub.get(k), int) and not isinstance(raw_sub.get(k), bool)
@@ -334,7 +369,7 @@ def run_stage1(
             logger.info(
                 "Scored %s (%d outlets): %d/10 (%s) — %s",
                 cid,
-                len({it.get("outlet") for it in cluster.get("items", []) if it.get("outlet")}),
+                len({it.get("outlet") for it in _citable_cluster_items(cluster) if it.get("outlet")}),
                 scored.significance_score,
                 scored.decision.value,
                 str(lead_title)[:80],
@@ -350,10 +385,9 @@ def run_stage1(
             logger.warning("Skipping failed Stage 1 score for cluster %s: %s", cid, exc)
             skipped_clusters.append({"cluster_id": cid, "error": str(exc)})
 
-    # Order publish-ready results with domain-balanced priority so downstream
-    # stages see Geopolitics/Macro, Tech/AI, Markets, and Sports slots evenly.
     clusters_by_id = {str(c.get("cluster_id")): c for c in clusters}
     publish_ranked: list[tuple[str, SignificanceResult]] = []
+    publish_regions: list[str] = []
     non_publish: list[SignificanceResult] = []
     lane_publish_counts: dict[str, int] = {
         "geopolitics": 0,
@@ -372,14 +406,26 @@ def run_stage1(
             )
             lane_publish_counts[lane] = lane_publish_counts.get(lane, 0) + 1
             publish_ranked.append((lane, r))
+            publish_regions.append(
+                infer_primary_story_region(c_obj, r.primary_regions)
+            )
         else:
             non_publish.append(r)
 
-    balanced_publish = select_domain_balanced_entries(
+    # Order domain- and region-balanced leaders first while keeping every scored
+    # publish-ready result in the output so Stage 3 logs explicit drop telemetry.
+    prioritized_publish = select_domain_balanced_entries(
         publish_ranked,
-        quotas={"sports": 2, "tech": 2, "markets": 2, "geopolitics": 2},
+        quotas={"sports": 2, "tech": 2, "markets": 2, "geopolitics": 3},
         max_total=max(1, len(publish_ranked)),
+        entry_regions=publish_regions,
+        max_per_region=2,
     )
+    prioritized_ids = {r.cluster_id for r in prioritized_publish}
+    overflow_publish = [
+        r for _lane, r in publish_ranked if r.cluster_id not in prioritized_ids
+    ]
+    balanced_publish = [*prioritized_publish, *overflow_publish]
     ordered_results: list[SignificanceResult] = [*balanced_publish, *non_publish]
 
     output_payload = {

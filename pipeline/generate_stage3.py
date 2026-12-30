@@ -1,19 +1,14 @@
-"""Stage 3 Briefing & Facet Generator with Bias Calibration & NLI Gate.
+"""Stage 3 Briefing & Facet Generator with Bias Calibration, Geographic Balance & NLI Gate.
 
-Consumes publish-ready clusters from ``data/stage1_scores.json``, runs Stage 2
-bias calibration (``assess_cluster`` -> ``rebalance_cluster`` if skewed),
-generates Briefing and FacetBreakdown via ``lib/model_router.py`` using
-``.agent/context/prompt_templates.md``, validates strictly against
-``pipeline/models.py``, and verifies every Facet claim through
-``pipeline/nli_gate.py``.
-
-Failed claims are regenerated with the failed ``NLIVerdict`` as feedback up to
-``NLI_MAX_ATTEMPTS = 3`` (1 initial + 2 retries); still failing -> drop the
-claim. If a Facet drops below 2 claims, drop that Facet and append a
-``coverage_gaps`` entry.
-
-Supports ``--dry-run`` (and ``--mock-nli``) to run end-to-end offline and write
-verified output + rejected NLI claim logs to ``data/stage3_output.json``.
+Consumes publish-ready clusters from ``data/stage1_scores.json``, deduplicates
+against the last 48 hours of published briefings and merges/drops breaking-event
+sibling clusters (cosine > 0.72 with ``all-MiniLM-L6-v2`` or overlapping top
+salient entities), enforces domain-balanced slots (Sports, Business/Markets,
+Tech/AI, Global Regions) plus a strict max-2-per-primary-region cap so US or
+Russia/Ukraine stories never flood a run, runs Stage 2 bias calibration,
+generates ~400-485w (< 500w) Briefings and FacetBreakdowns strictly from open
+factual reporting (never citing YouTube Topic Radars), and verifies every Facet
+claim through ``pipeline/nli_gate.py``.
 """
 
 from __future__ import annotations
@@ -22,19 +17,25 @@ import argparse
 import copy
 import json
 import logging
+import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from urllib import parse as urlparse
+from urllib import request as urlrequest
 
 logger = logging.getLogger(__name__)
 MAX_LIVE_STORIES_PER_RUN = 8
+MAX_STORIES_PER_PRIMARY_REGION = 2
+RECENT_DEDUP_HOURS = 48
+STAGE3_DEDUP_COSINE = 0.72
 STAGE3_LANE_QUOTAS: dict[str, int] = {
     "sports": 2,
-    "tech": 2,
     "markets": 2,
+    "tech": 2,
     "geopolitics": 2,
 }
 VALID_GEN_Z_MECHANISMS = frozenset(
@@ -62,9 +63,20 @@ from pipeline.bias_calibration import (  # noqa: E402
     assess_cluster,
     rebalance_cluster,
 )
+from pipeline.db_writer import (  # noqa: E402
+    build_supabase_headers,
+    load_local_dotenv,
+    normalize_supabase_key,
+    normalize_supabase_url,
+)
 from pipeline.ingest import (  # noqa: E402
+    MAX_ITEMS_PER_CLUSTER,
     classify_cluster_lane,
-    select_domain_balanced_entries,
+    cluster_representation_text,
+    clusters_are_duplicate_event,
+    compute_text_cosine_matrix,
+    infer_primary_story_region,
+    is_topic_radar_item,
 )
 from pipeline.models import (  # noqa: E402
     NLI_MAX_ATTEMPTS,
@@ -131,9 +143,18 @@ def _empty_search(
     return []
 
 
+def _citable_items(cluster: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return strictly open-text RSS items (never YouTube Topic Radars)."""
+    return [
+        it
+        for it in cluster.get("items", [])
+        if isinstance(it, dict) and not is_topic_radar_item(it)
+    ]
+
+
 def cluster_to_article_refs(cluster: dict[str, Any]) -> list[ArticleRef]:
     refs: list[ArticleRef] = []
-    for idx, item in enumerate(cluster.get("items", []), start=1):
+    for idx, item in enumerate(_citable_items(cluster), start=1):
         refs.append(
             ArticleRef(
                 article_id=str(item.get("source_id") or f"item_{idx}"),
@@ -152,10 +173,10 @@ def cluster_to_article_refs(cluster: dict[str, Any]) -> list[ArticleRef]:
 
 
 def extract_cluster_sources(cluster: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract per-article source metadata so frontend outlet pills link directly to real URLs."""
+    """Extract open-RSS per-article source metadata so frontend outlet pills link directly to real URLs."""
     sources: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for item in cluster.get("items", []):
+    for item in _citable_items(cluster):
         outlet = str(item.get("outlet") or "").strip()
         raw_url = str(
             item.get("source_url") or item.get("canonical_url") or item.get("url") or ""
@@ -181,7 +202,7 @@ def extract_cluster_sources(cluster: dict[str, Any]) -> list[dict[str, Any]]:
 
 def build_chunks_from_cluster(cluster: dict[str, Any]) -> list[dict[str, Any]]:
     chunks: list[dict[str, Any]] = []
-    for item in cluster.get("items", []):
+    for item in _citable_items(cluster):
         source_url = str(
             item.get("source_url") or item.get("canonical_url") or item.get("url") or ""
         ).strip()
@@ -306,7 +327,6 @@ def normalize_live_briefing_payload(
             genz_text = _trim_to_words(genz_text, 96)
             gz_words = genz_text.split()
         if len(gz_words) < 50:
-            # Omit undersized Gen Z block rather than failing strict 50-100w contract
             include_genz = False
             genz_text = None
             genz_mech = None
@@ -317,13 +337,13 @@ def normalize_live_briefing_payload(
         genz_text = None
         genz_mech = None
 
-    # Enforce < 500 total words across headline + dek + body + gen_z_implications
+    # Enforce < 500 total words across headline + dek + body + gen_z_implications (targeting ~400-488w)
     fixed_words = (
         len(headline.split())
         + len(dek.split())
         + (len(genz_text.split()) if genz_text else 0)
     )
-    body_budget = max(90, 485 - fixed_words)
+    body_budget = max(90, 488 - fixed_words)
     body_total = (
         len(what_happened.split())
         + len(why_it_matters.split())
@@ -331,8 +351,8 @@ def normalize_live_briefing_payload(
     )
     if body_total > body_budget:
         per_part = max(30, body_budget // 3)
-        what_happened = _trim_to_words(what_happened, per_part + 15)
-        why_it_matters = _trim_to_words(why_it_matters, per_part)
+        what_happened = _trim_to_words(what_happened, per_part + 18)
+        why_it_matters = _trim_to_words(why_it_matters, per_part + 5)
         remaining = max(
             20,
             body_budget - len(what_happened.split()) - len(why_it_matters.split()),
@@ -371,23 +391,30 @@ def normalize_live_briefing_payload(
             str(r).strip() for r in (raw.get("regions") or cluster_regions or ["US"]) if str(r).strip()
         )
     )
+    citable = _citable_items(cluster)
+    radar_outlets = {
+        str(it.get("outlet")).strip().lower()
+        for it in cluster.get("items", [])
+        if isinstance(it, dict) and is_topic_radar_item(it) and str(it.get("outlet") or "").strip()
+    }
     cluster_outlets = [
         str(it.get("outlet")).strip()
-        for it in cluster.get("items", [])
+        for it in citable
         if str(it.get("outlet") or "").strip()
     ]
     outlets = list(
         dict.fromkeys(
             str(o).strip()
             for o in (raw.get("source_outlets") or cluster_outlets or ["Reuters"])
-            if str(o).strip()
+            if str(o).strip() and str(o).strip().lower() not in radar_outlets
         )
     )
     if cluster_outlets:
-        # Ensure all corroborating cluster outlets appear in source_outlets
         for co in cluster_outlets:
             if co not in outlets:
                 outlets.append(co)
+    if not outlets:
+        outlets = cluster_outlets or ["Reuters"]
 
     uncertainties = list(
         dict.fromkeys(
@@ -437,10 +464,16 @@ def normalize_live_facet_payload(
     allowed_list: list[str],
 ) -> dict[str, Any]:
     """Normalize LLM Facet JSON keys, word caps, and citation IDs prior to NLI verification."""
+    citable = _citable_items(cluster)
+    radar_outlets = {
+        str(it.get("outlet")).strip().lower()
+        for it in cluster.get("items", [])
+        if isinstance(it, dict) and is_topic_radar_item(it) and str(it.get("outlet") or "").strip()
+    }
     cluster_outlets = list(
         dict.fromkeys(
             str(it.get("outlet")).strip()
-            for it in cluster.get("items", [])
+            for it in citable
             if str(it.get("outlet") or "").strip()
         )
     ) or ["Reuters"]
@@ -513,7 +546,7 @@ def normalize_live_facet_payload(
             dict.fromkeys(
                 str(o).strip()
                 for o in (raw_f.get("source_outlets") or cluster_outlets)
-                if str(o).strip()
+                if str(o).strip() and str(o).strip().lower() not in radar_outlets
             )
         ) or cluster_outlets[:1]
 
@@ -602,12 +635,7 @@ def verify_and_filter_facets(
     context_only_chunk_ids: set[str] | None = None,
     regenerate_claim_fn: RegenerateClaimFn | None = None,
 ) -> tuple[FacetBreakdown, list[dict[str, Any]], list[dict[str, Any]]]:
-    """Validate Facets and verify every claim through the NLI gate.
-
-    Retries failing claims up to ``NLI_MAX_ATTEMPTS = 3`` (1 initial + 2 retries).
-    Claims still failing are dropped and logged in ``rejected_nli_claims``.
-    Facets dropping below 2 claims are removed and explained in ``coverage_gaps``.
-    """
+    """Validate Facets and verify every claim through the NLI gate."""
     payload = copy.deepcopy(raw_facet_payload)
     kept_facets: list[dict[str, Any]] = []
     coverage_gaps: list[str] = list(payload.get("coverage_gaps", []))
@@ -622,8 +650,6 @@ def verify_and_filter_facets(
             passed_claim = False
             last_verdict: NLIVerdict | None = None
 
-            # In live runs, once a Facet already has >= 2 verified claims, avoid
-            # burning extra LLM quota regenerating optional 3rd/4th claims.
             max_attempts_for_claim = (
                 1
                 if (not nli_gate.mock_mode and len(kept_claims) >= 2)
@@ -737,96 +763,301 @@ def format_concise_drop_reason(exc: BaseException) -> tuple[str, str]:
     return type(exc).__name__, msg[:140]
 
 
+def fetch_recent_published_articles(
+    *,
+    hours: int = RECENT_DEDUP_HOURS,
+) -> list[dict[str, Any]]:
+    """Fetch articles published in Supabase within the last `hours` (48h) so we never republish duplicate topics."""
+    load_local_dotenv()
+    supabase_url = normalize_supabase_url(os.getenv("SUPABASE_URL"))
+    supabase_key = normalize_supabase_key(
+        os.getenv("SUPABASE_SERVICE_KEY")
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("NEXT_PUBLIC_SUPABASE_ANON_KEY")
+    )
+    if not supabase_url or not supabase_key:
+        return []
+
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    encoded_cutoff = urlparse.quote(cutoff_iso, safe="")
+    query = (
+        "articles?story_id=not.like.mock_*&story_id=not.like.dryrun_*"
+        f"&published_at=gte.{encoded_cutoff}"
+        "&select=story_id,headline,dek&order=published_at.desc&limit=80"
+    )
+    url = f"{supabase_url.rstrip('/')}/rest/v1/{query}"
+    req = urlrequest.Request(url, headers=build_supabase_headers(supabase_key), method="GET")
+    try:
+        with urlrequest.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8").strip()
+            parsed = json.loads(raw) if raw else []
+            return [row for row in parsed if isinstance(row, dict) and row.get("headline")]
+    except Exception as exc:
+        logger.warning("Skipping 48h recent-articles check (Supabase unreachable): %s", exc)
+        return []
+
+
+def _absorb_duplicate_citable_items(
+    parent_cluster: dict[str, Any],
+    dup_cluster: Mapping[str, Any],
+) -> None:
+    """Merge non-duplicate open-RSS items from a dropped sibling cluster into the winning parent cluster."""
+    parent_items = list(_citable_items(parent_cluster))
+    seen_outlets = {str(it.get("outlet") or "") for it in parent_items if it.get("outlet")}
+    seen_urls = {
+        str(it.get("canonical_url") or it.get("url") or "")
+        for it in parent_items
+        if it.get("canonical_url") or it.get("url")
+    }
+    added = False
+    for it in _citable_items(dup_cluster):
+        outlet = str(it.get("outlet") or "")
+        url = str(it.get("canonical_url") or it.get("url") or "")
+        if (outlet and outlet in seen_outlets) or (url and url in seen_urls):
+            continue
+        if len(parent_items) < MAX_ITEMS_PER_CLUSTER:
+            parent_items.append(it)
+            if outlet:
+                seen_outlets.add(outlet)
+            if url:
+                seen_urls.add(url)
+            added = True
+    if added:
+        parent_cluster["items"] = parent_items
+        parent_cluster["headline_candidates"] = list(
+            dict.fromkeys(
+                [
+                    *(parent_cluster.get("headline_candidates") or []),
+                    *(dup_cluster.get("headline_candidates") or []),
+                ]
+            )
+        )[:5]
+
+
 def select_stage3_publish_queue(
     all_publish_results: list[dict[str, Any]],
     clusters_by_id: Mapping[str, dict[str, Any]],
     *,
     max_stories: int = MAX_LIVE_STORIES_PER_RUN,
+    max_per_region: int = MAX_STORIES_PER_PRIMARY_REGION,
+    recent_articles: Sequence[Mapping[str, Any]] | None = None,
+    use_embeddings: bool = True,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Deduplicate overlapping breaking-news sub-clusters, allocate domain-balanced slots, and log every drop."""
+    """Deduplicate against 48h history & sibling breaking-event clusters (cosine > 0.72 / entity overlap), reserve domain + global slots, enforce max-2-per-region cap, and log every drop."""
     dropped: list[dict[str, str]] = []
-    unique_candidates: list[tuple[str, dict[str, Any]]] = []
-    seen_topics: list[tuple[str, set[str]]] = []
+    if not all_publish_results:
+        return [], dropped
 
     sorted_candidates = sorted(
         all_publish_results,
-        key=lambda r: int(r.get("significance_score", 0)),
+        key=lambda r: (
+            int(r.get("significance_score", 0)),
+            len(_citable_items(clusters_by_id.get(str(r.get("cluster_id")), {}))),
+        ),
         reverse=True,
     )
 
-    for cand_res in sorted_candidates:
-        cid = str(cand_res["cluster_id"])
-        cand_cluster = clusters_by_id.get(cid, {})
-        cand_text = " ".join(cand_cluster.get("headline_candidates", [])[:3])
-        cand_tokens = {
-            w
-            for w in re.findall(r"[a-z0-9]{4,}", cand_text.lower())
-            if w
-            not in {
-                "after",
-                "amid",
-                "says",
-                "said",
-                "over",
-                "with",
-                "from",
-                "that",
-                "this",
-                "news",
-                "report",
-                "reports",
-            }
-        }
-        matched_parent: str | None = None
-        for parent_id, prev_tokens in seen_topics:
-            if (
-                cand_tokens
-                and prev_tokens
-                and len(cand_tokens & prev_tokens)
-                / max(1, min(len(cand_tokens), len(prev_tokens)))
-                >= 0.48
-            ):
-                matched_parent = parent_id
-                break
+    cand_clusters = [
+        clusters_by_id.get(str(r["cluster_id"]), {"cluster_id": str(r["cluster_id"])})
+        for r in sorted_candidates
+    ]
+    cand_rep_texts = [
+        cluster_representation_text(c) or str(r["cluster_id"])
+        for r, c in zip(sorted_candidates, cand_clusters)
+    ]
 
-        if matched_parent is not None:
+    # 1. Deduplicate against articles published in the last 48 hours
+    recent_list = list(recent_articles or [])
+    recent_pseudo_clusters = [
+        {
+            "story_id": str(art.get("story_id") or f"recent_{idx}"),
+            "headline_candidates": [str(art.get("headline") or "").strip()],
+            "items": [
+                {
+                    "title": str(art.get("headline") or "").strip(),
+                    "summary": str(art.get("dek") or "").strip(),
+                }
+            ],
+        }
+        for idx, art in enumerate(recent_list)
+        if str(art.get("headline") or "").strip()
+    ]
+
+    after_recent_indices: list[int] = []
+    if recent_pseudo_clusters:
+        recent_texts = [cluster_representation_text(rc) for rc in recent_pseudo_clusters]
+        combined_sim = compute_text_cosine_matrix(
+            [*cand_rep_texts, *recent_texts],
+            use_embeddings=use_embeddings,
+        )
+        offset = len(cand_rep_texts)
+        for c_idx, cand_res in enumerate(sorted_candidates):
+            cid = str(cand_res["cluster_id"])
+            matched_story: str | None = None
+            for r_idx, r_pseudo in enumerate(recent_pseudo_clusters):
+                cos_val = combined_sim[c_idx][offset + r_idx]
+                if clusters_are_duplicate_event(
+                    cand_clusters[c_idx],
+                    r_pseudo,
+                    cosine_sim=cos_val if use_embeddings else (cos_val if cos_val > STAGE3_DEDUP_COSINE else None),
+                    cosine_threshold=STAGE3_DEDUP_COSINE,
+                ):
+                    matched_story = str(r_pseudo["story_id"])
+                    break
+            if matched_story is not None:
+                dropped.append(
+                    {
+                        "cluster_id": cid,
+                        "reason": "duplicate_recent_48h",
+                        "detail": f"Matches story {matched_story} already published within last 48h.",
+                    }
+                )
+            else:
+                after_recent_indices.append(c_idx)
+    else:
+        after_recent_indices = list(range(len(sorted_candidates)))
+
+    # 2. Deduplicate/merge sibling breaking-news clusters within the current run
+    surviving_entries: list[tuple[str, str, dict[str, Any]]] = []
+    surviving_orig_indices: list[int] = []
+
+    if after_recent_indices:
+        active_texts = [cand_rep_texts[i] for i in after_recent_indices]
+        active_head_texts = [
+            " ".join((cand_clusters[i].get("headline_candidates") or [])[:2]).strip() or cand_rep_texts[i]
+            for i in after_recent_indices
+        ]
+        rep_sim = compute_text_cosine_matrix(active_texts, use_embeddings=use_embeddings)
+        head_sim = compute_text_cosine_matrix(active_head_texts, use_embeddings=use_embeddings)
+        local_pos = {orig_i: pos for pos, orig_i in enumerate(after_recent_indices)}
+
+        for orig_i in after_recent_indices:
+            cand_res = sorted_candidates[orig_i]
+            cid = str(cand_res["cluster_id"])
+            cand_cluster = cand_clusters[orig_i]
+            pos_i = local_pos[orig_i]
+
+            matched_parent_id: str | None = None
+            for prev_orig in surviving_orig_indices:
+                pos_prev = local_pos[prev_orig]
+                best_cos = max(rep_sim[pos_i][pos_prev], head_sim[pos_i][pos_prev])
+                eff_cos = best_cos if (use_embeddings or best_cos > STAGE3_DEDUP_COSINE) else None
+                parent_cluster = cand_clusters[prev_orig]
+                if clusters_are_duplicate_event(
+                    parent_cluster,
+                    cand_cluster,
+                    cosine_sim=eff_cos,
+                    cosine_threshold=STAGE3_DEDUP_COSINE,
+                ):
+                    matched_parent_id = str(sorted_candidates[prev_orig]["cluster_id"])
+                    if isinstance(parent_cluster, dict):
+                        _absorb_duplicate_citable_items(parent_cluster, cand_cluster)
+                    break
+
+            if matched_parent_id is not None:
+                dropped.append(
+                    {
+                        "cluster_id": cid,
+                        "reason": "duplicate_topic",
+                        "detail": f"Merged/deduplicated into higher-ranked breaking event {matched_parent_id}.",
+                    }
+                )
+                continue
+
+            lane = str(
+                cand_cluster.get("lane")
+                or classify_cluster_lane(
+                    cand_cluster.get("items", []),
+                    cand_cluster.get("headline_candidates"),
+                    cand_res.get("primary_domains"),
+                )
+            )
+            primary_region = infer_primary_story_region(
+                cand_cluster,
+                cand_res.get("primary_regions"),
+            )
+            surviving_entries.append((lane, primary_region, cand_res))
+            surviving_orig_indices.append(orig_i)
+
+    # 3. Allocate domain-balanced + geographically balanced slots with strict max_per_region cap
+    selected: list[dict[str, Any]] = []
+    selected_idx: set[int] = set()
+    region_counts: dict[str, int] = {}
+
+    def _can_take(idx: int) -> bool:
+        if idx in selected_idx or len(selected) >= max_stories:
+            return False
+        _lane, reg, _res = surviving_entries[idx]
+        if reg and reg != "GLOBAL" and region_counts.get(reg, 0) >= max_per_region:
+            return False
+        return True
+
+    def _take(idx: int) -> None:
+        _lane, reg, res = surviving_entries[idx]
+        selected.append(res)
+        selected_idx.add(idx)
+        if reg and reg != "GLOBAL":
+            region_counts[reg] = region_counts.get(reg, 0) + 1
+
+    def _take_matching(predicate: Callable[[str, str], bool], limit: int) -> int:
+        taken = 0
+        for idx, (lane, reg, _res) in enumerate(surviving_entries):
+            if taken >= limit or len(selected) >= max_stories:
+                break
+            if _can_take(idx) and predicate(lane, reg):
+                _take(idx)
+                taken += 1
+        return taken
+
+    if max_stories >= 7:
+        # Production 8-story target mix:
+        # Sports (1-2), Business/Markets (2), Tech/AI (1-2), and Global Regions outside US/RU_UA (3+)
+        _take_matching(lambda lane, _reg: lane == "sports", 2)
+        _take_matching(lambda lane, _reg: lane == "markets", 2)
+        _take_matching(lambda lane, _reg: lane == "tech", 1)
+        _take_matching(
+            lambda lane, reg: lane == "geopolitics" and reg not in {"US", "RU_UA"},
+            3,
+        )
+        # Offer a 2nd Tech/AI slot whenever capacity remains, then global regions, then general rank
+        _take_matching(lambda lane, _reg: lane == "tech", 1)
+        _take_matching(lambda _lane, reg: reg not in {"US", "RU_UA", "GLOBAL"}, max_stories)
+    else:
+        # Compact cap mode (e.g. tight test caps <= 6): protect Sports, Tech, Markets, then Geopolitics
+        _take_matching(lambda lane, _reg: lane == "sports", STAGE3_LANE_QUOTAS["sports"])
+        _take_matching(lambda lane, _reg: lane == "tech", 1)
+        _take_matching(lambda lane, _reg: lane == "markets", 1)
+        _take_matching(
+            lambda lane, reg: lane == "geopolitics" and reg not in {"US", "RU_UA"},
+            2,
+        )
+
+    # Final fill up to max_stories by overall significance rank while strictly enforcing max_per_region
+    for idx in range(len(surviving_entries)):
+        if len(selected) >= max_stories:
+            break
+        if _can_take(idx):
+            _take(idx)
+
+    selected_ids = {str(r["cluster_id"]) for r in selected}
+    for lane, reg, cand_res in surviving_entries:
+        cid = str(cand_res["cluster_id"])
+        if cid in selected_ids:
+            continue
+        if reg and reg != "GLOBAL" and region_counts.get(reg, 0) >= max_per_region:
             dropped.append(
                 {
                     "cluster_id": cid,
-                    "reason": "duplicate_topic",
-                    "detail": f"Overlaps higher-ranked publish cluster {matched_parent}.",
+                    "reason": "region_cap",
+                    "detail": f"Primary region {reg} capped at max {max_per_region} briefings per run (lane={lane}).",
                 }
             )
-            continue
-
-        if cand_tokens:
-            seen_topics.append((cid, cand_tokens))
-
-        lane = str(
-            cand_cluster.get("lane")
-            or classify_cluster_lane(
-                cand_cluster.get("items", []),
-                cand_cluster.get("headline_candidates"),
-                cand_res.get("primary_domains"),
-            )
-        )
-        unique_candidates.append((lane, cand_res))
-
-    selected = select_domain_balanced_entries(
-        unique_candidates,
-        quotas=STAGE3_LANE_QUOTAS,
-        max_total=max_stories,
-    )
-    selected_ids = {str(r["cluster_id"]) for r in selected}
-
-    for lane, cand_res in unique_candidates:
-        cid = str(cand_res["cluster_id"])
-        if cid not in selected_ids:
+        else:
             dropped.append(
                 {
                     "cluster_id": cid,
                     "reason": "per_run_cap",
-                    "detail": f"Exceeded max_stories={max_stories} after domain-balanced slot allocation (lane={lane}).",
+                    "detail": f"Exceeded max_stories={max_stories} after domain-balanced slot allocation (lane={lane}, region={reg}).",
                 }
             )
 
@@ -841,6 +1072,7 @@ def run_stage3(
     dry_run: bool = False,
     mock_nli: bool = False,
     max_stories: int = MAX_LIVE_STORIES_PER_RUN,
+    max_per_region: int = MAX_STORIES_PER_PRIMARY_REGION,
 ) -> dict[str, Any]:
     start = time.perf_counter()
     (briefing_sys, briefing_user), (facet_sys, facet_user) = load_stage3_prompts()
@@ -864,10 +1096,14 @@ def run_stage3(
     ]
     skipped_stories: list[dict[str, str]] = []
     if not dry_run:
+        recent_articles = fetch_recent_published_articles(hours=RECENT_DEDUP_HOURS)
         publish_results, pre_dropped = select_stage3_publish_queue(
             all_publish_results,
             clusters_by_id,
             max_stories=max_stories,
+            max_per_region=max_per_region,
+            recent_articles=recent_articles,
+            use_embeddings=True,
         )
         skipped_stories.extend(pre_dropped)
     else:
@@ -887,7 +1123,6 @@ def run_stage3(
         story_start = time.perf_counter()
 
         try:
-            # Stage 2 bias calibration
             article_refs = cluster_to_article_refs(cluster)
             assessment = assess_cluster(article_refs)
             rebalance: RebalanceResult | None = None
@@ -912,9 +1147,16 @@ def run_stage3(
 
                 router = get_router()
                 chunks = build_chunks_from_cluster(cluster)
+                if not chunks:
+                    raise ValueError(
+                        "no_open_rss_chunks: Cluster lacks open-text factual chunks (YouTube radars are non-citable)."
+                    )
                 allowed_list = [c["chunk_id"] for c in chunks]
+                sanitized_cluster = dict(cluster)
+                sanitized_cluster["items"] = _citable_items(cluster)
+
                 b_prompt = (
-                    briefing_user.replace("{{cluster_json}}", json.dumps(cluster, indent=2))
+                    briefing_user.replace("{{cluster_json}}", json.dumps(sanitized_cluster, indent=2))
                     .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
                 )
                 briefing_text = router.generate(
@@ -925,7 +1167,7 @@ def run_stage3(
                 )
                 briefing_raw = normalize_live_briefing_payload(
                     json.loads(_strip_json_fences(briefing_text)),
-                    cluster,
+                    sanitized_cluster,
                     allowed_list,
                 )
 
@@ -942,7 +1184,7 @@ def run_stage3(
                 facet_raw = normalize_live_facet_payload(
                     json.loads(_strip_json_fences(facet_text)),
                     briefing_raw["story_id"],
-                    cluster,
+                    sanitized_cluster,
                     allowed_list,
                 )
                 regen_fn = _regenerate_claim_with_router
@@ -1072,6 +1314,12 @@ def main() -> None:
         default=MAX_LIVE_STORIES_PER_RUN,
         help="Max domain-balanced stories to synthesize per run (default: 8)",
     )
+    parser.add_argument(
+        "--max-per-region",
+        type=int,
+        default=MAX_STORIES_PER_PRIMARY_REGION,
+        help="Max briefings per primary region per run (default: 2)",
+    )
     args = parser.parse_args()
 
     result = run_stage3(
@@ -1081,6 +1329,7 @@ def main() -> None:
         dry_run=args.dry_run,
         mock_nli=args.mock_nli,
         max_stories=args.max_stories,
+        max_per_region=args.max_per_region,
     )
     for st in result.get("stories", []):
         b = st["briefing"]

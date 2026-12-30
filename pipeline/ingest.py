@@ -1,12 +1,15 @@
-"""Stage 1 RSS & YouTube RSS Ingester + Multi-Outlet Event Clusterer for SPLTNEWS.
+"""Stage 1 RSS & YouTube Topic-Radar Ingester + Multi-Outlet Event Clusterer for SPLTNEWS.
 
-Reads `.agent/context/sources_rss.md`, skips every `TODO_VERIFY_*` URL
-(`enabled=false`), fetches active Open RSS and paywalled-outlet YouTube RSS
-feeds via `feedparser`, extracts clean text for Open RSS only via
-`trafilatura`, deduplicates by SHA-256 canonical URL + 7-day recency window +
-same-outlet cosine > 0.85 near-duplicate drop, splits articles into cited
-sentence chunks (`S1`..`S5`) with preserved `source_url`, and clusters items
-into coherent 2+ outlet event clusters (`data/sample_clusters.json`).
+Reads `.agent/context/sources_rss.md` (Tables 1-4), skips every `TODO_VERIFY_*`
+URL (`enabled=false`), fetches active Open RSS and YouTube Topic Radar feeds via
+`feedparser`, extracts clean text for Open RSS only via `trafilatura`, keeps
+YouTube Topic Radars strictly non-citable (for topic discovery & angle scouting
+only), deduplicates by SHA-256 canonical URL + 7-day recency window + same-outlet
+cosine > 0.85 near-duplicate drop, merges duplicate breaking-event clusters
+(cosine > 0.72 with `all-MiniLM-L6-v2` or overlapping top salient entities),
+reserves per-lane candidate slots (`MAX_CANDIDATE_CLUSTERS = 28`) with a 1-outlet
+fallback strictly for verified sports outlets, and writes candidate clusters to
+`data/sample_clusters.json`.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 try:
@@ -44,21 +47,84 @@ RECENCY_WINDOW_DAYS = 7
 SAME_OUTLET_DEDUP_COSINE = 0.85
 EVENT_CLUSTER_SEED_COSINE = 0.50
 EVENT_CLUSTER_MEAN_COSINE = 0.47
+CLUSTER_MERGE_COSINE = 0.72
 MAX_ITEMS_PER_CLUSTER = 6
-MAX_CANDIDATE_CLUSTERS = 14
+MAX_CANDIDATE_CLUSTERS = 28
+MAX_CANDIDATES_PER_PRIMARY_REGION = 5
 LANE_CANDIDATE_QUOTAS: dict[str, int] = {
-    "geopolitics": 4,
-    "tech": 3,
-    "markets": 3,
-    "sports": 3,
+    "sports": 6,
+    "markets": 6,
+    "tech": 6,
+    "geopolitics": 10,
 }
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 _SPORTS_SUBDOMAINS = frozenset(
-    {"sports", "football", "basketball", "f1", "cricket", "tennis"}
+    {
+        "sports",
+        "football",
+        "premier league",
+        "la liga",
+        "serie a",
+        "bundesliga",
+        "champions league",
+        "ucl",
+        "basketball",
+        "nba",
+        "f1",
+        "formula 1",
+        "formula one",
+        "cricket",
+        "tennis",
+        "golf",
+        "badminton",
+    }
+)
+_VERIFIED_SPORTS_FALLBACK_BEATS = frozenset(
+    {
+        "football",
+        "premier league",
+        "la liga",
+        "serie a",
+        "bundesliga",
+        "champions league",
+        "ucl",
+        "basketball",
+        "nba",
+        "f1",
+        "formula 1",
+        "formula one",
+        "cricket",
+        "tennis",
+    }
+)
+_STRONG_SPORTS_PHRASES = frozenset(
+    {
+        "premier league",
+        "la liga",
+        "laliga",
+        "serie a",
+        "bundesliga",
+        "champions league",
+        "ucl",
+        "nba",
+        "formula 1",
+        "formula one",
+        "grand prix",
+        "grand slam",
+        "wimbledon",
+        "roland garros",
+        "australian open",
+        "espncricinfo",
+        "ipl",
+        "test series",
+        "pga tour",
+        "bwf",
+    }
 )
 _SPORTS_KEYWORDS = frozenset(
     {
+        # Basketball / NBA
         "nba",
         "lakers",
         "celtics",
@@ -69,42 +135,114 @@ _SPORTS_KEYWORDS = frozenset(
         "thunder",
         "cavaliers",
         "mavericks",
+        "spurs",
+        "timberwolves",
+        "clippers",
+        "suns",
+        "heat",
+        "sixers",
         "playoffs",
+        "western conference",
+        "eastern conference",
+        # Football — PL, La Liga, Serie A, Bundesliga, UCL & Transfers
         "premier league",
+        "epl",
+        "la liga",
+        "laliga",
+        "serie a",
+        "bundesliga",
         "champions league",
+        "ucl",
+        "europa league",
         "arsenal",
         "liverpool",
+        "manchester city",
+        "manchester united",
         "manchester",
         "chelsea",
         "tottenham",
+        "newcastle",
+        "aston villa",
         "barcelona",
         "real madrid",
+        "atletico madrid",
+        "athletic bilbao",
+        "villarreal",
+        "inter milan",
+        "ac milan",
+        "juventus",
+        "napoli",
+        "atalanta",
+        "roma",
+        "lazio",
+        "scudetto",
         "bayern",
+        "bayern munich",
+        "borussia dortmund",
+        "dortmund",
+        "leverkusen",
+        "leipzig",
+        "psg",
         "fifa",
         "uefa",
         "striker",
         "midfielder",
         "goalkeeper",
+        "winger",
+        "defender",
         "manager",
+        "head coach",
+        "transfer window",
+        "release clause",
+        "loan move",
+        "free transfer",
+        "clean sheet",
+        "hat-trick",
+        "penalty shootout",
+        # Formula 1 & Paddock
+        "f1",
         "formula 1",
         "formula one",
         "grand prix",
+        "paddock",
+        "pit lane",
+        "pole position",
+        "qualifying",
         "verstappen",
         "hamilton",
+        "leclerc",
+        "norris",
+        "piastri",
+        "russell",
+        "sainz",
+        "alonso",
         "ferrari",
         "mclaren",
         "red bull",
         "mercedes",
-        "paddock",
+        "aston martin",
+        "williams",
+        "fia",
+        # Cricket
         "cricket",
         "wicket",
         "innings",
         "ipl",
         "bcci",
+        "icc",
         "test series",
+        "test match",
+        "t20",
+        "odi",
+        "ashes",
+        "century",
+        # Tennis
         "tennis",
+        "atp",
+        "wta",
         "wimbledon",
         "roland garros",
+        "french open",
         "australian open",
         "us open",
         "grand slam",
@@ -113,7 +251,151 @@ _SPORTS_KEYWORDS = frozenset(
         "sinner",
         "swiatek",
         "sabalenka",
+        "gauff",
+        # Golf & Badminton
+        "pga tour",
+        "lpga",
+        "ryder cup",
+        "liv golf",
+        "badminton",
+        "bwf",
+        "all england",
+        "thomas cup",
+        "uber cup",
     }
+)
+_SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Premier League",
+        (
+            "premier league",
+            "epl",
+            "arsenal",
+            "liverpool",
+            "manchester city",
+            "manchester united",
+            "chelsea",
+            "tottenham",
+            "aston villa",
+            "newcastle",
+        ),
+    ),
+    (
+        "La Liga",
+        (
+            "la liga",
+            "laliga",
+            "real madrid",
+            "barcelona",
+            "atletico madrid",
+            "bernabeu",
+            "camp nou",
+        ),
+    ),
+    (
+        "Serie A",
+        (
+            "serie a",
+            "inter milan",
+            "ac milan",
+            "juventus",
+            "napoli",
+            "atalanta",
+            "roma",
+            "scudetto",
+        ),
+    ),
+    (
+        "Bundesliga",
+        (
+            "bundesliga",
+            "bayern",
+            "borussia dortmund",
+            "dortmund",
+            "leverkusen",
+            "leipzig",
+        ),
+    ),
+    (
+        "Champions League",
+        ("champions league", "ucl", "uefa champions"),
+    ),
+    (
+        "Football",
+        (
+            "football",
+            "soccer",
+            "premier league",
+            "la liga",
+            "laliga",
+            "serie a",
+            "bundesliga",
+            "champions league",
+            "ucl",
+            "uefa",
+            "fifa",
+            "transfer window",
+            "striker",
+            "midfielder",
+            "goalkeeper",
+        ),
+    ),
+    (
+        "Basketball",
+        (
+            "nba",
+            "basketball",
+            "lakers",
+            "celtics",
+            "warriors",
+            "knicks",
+            "bucks",
+            "nuggets",
+            "thunder",
+            "cavaliers",
+            "mavericks",
+        ),
+    ),
+    (
+        "F1",
+        (
+            "f1",
+            "formula 1",
+            "formula one",
+            "grand prix",
+            "paddock",
+            "verstappen",
+            "hamilton",
+            "leclerc",
+            "norris",
+            "ferrari",
+            "mclaren",
+            "red bull",
+        ),
+    ),
+    (
+        "Cricket",
+        ("cricket", "ipl", "bcci", "icc", "wicket", "innings", "test series", "t20", "odi"),
+    ),
+    (
+        "Tennis",
+        (
+            "tennis",
+            "atp",
+            "wta",
+            "wimbledon",
+            "roland garros",
+            "australian open",
+            "grand slam",
+            "djokovic",
+            "alcaraz",
+            "sinner",
+            "swiatek",
+            "sabalenka",
+        ),
+    ),
+    ("Golf", ("golf", "pga tour", "lpga", "ryder cup", "liv golf")),
+    ("Badminton", ("badminton", "bwf", "all england", "thomas cup", "uber cup")),
 )
 _TECH_KEYWORDS = frozenset(
     {
@@ -121,6 +403,7 @@ _TECH_KEYWORDS = frozenset(
         "openai",
         "gemini",
         "anthropic",
+        "deepseek",
         "llm",
         "nvidia",
         "tsmc",
@@ -129,6 +412,8 @@ _TECH_KEYWORDS = frozenset(
         "semiconductors",
         "chip",
         "chips",
+        "wafer",
+        "foundry",
         "lithography",
         "cyber",
         "cybersecurity",
@@ -136,6 +421,8 @@ _TECH_KEYWORDS = frozenset(
         "malware",
         "ransomware",
         "cloud",
+        "datacenter",
+        "data center",
         "quantum",
         "robotics",
         "software",
@@ -149,8 +436,10 @@ _MARKETS_KEYWORDS = frozenset(
     {
         "inflation",
         "interest rate",
+        "interest rates",
         "central bank",
         "federal reserve",
+        "ecb",
         "stocks",
         "equities",
         "treasury",
@@ -160,13 +449,18 @@ _MARKETS_KEYWORDS = frozenset(
         "gdp",
         "recession",
         "earnings",
+        "revenue",
         "ipo",
         "merger",
         "acquisition",
         "currency",
+        "forex",
         "bond",
         "bonds",
         "trade deficit",
+        "private equity",
+        "oil prices",
+        "opec",
     }
 )
 
@@ -276,6 +570,234 @@ _STOPWORDS = frozenset(
     }
 )
 
+# Generic framing/competition tokens excluded when counting event-specific entity anchors
+# so two distinct matches in the same league (e.g. two separate Premier League games) never
+# merge solely because both mention "Premier League" or "Champions League".
+_GENERIC_ENTITY_FRAMING = frozenset(
+    {
+        "premier",
+        "league",
+        "champions",
+        "formula",
+        "grand",
+        "prix",
+        "serie",
+        "bundesliga",
+        "laliga",
+        "football",
+        "soccer",
+        "basketball",
+        "cricket",
+        "tennis",
+        "match",
+        "game",
+        "season",
+        "title",
+        "race",
+        "round",
+        "final",
+        "finals",
+        "playoff",
+        "playoffs",
+        "coach",
+        "manager",
+        "player",
+        "players",
+        "club",
+        "team",
+        "minister",
+        "ministers",
+        "official",
+        "officials",
+        "leader",
+        "leaders",
+        "president",
+        "country",
+        "countries",
+        "global",
+        "national",
+        "international",
+        "market",
+        "markets",
+        "business",
+        "economy",
+        "economic",
+        "policy",
+        "breaking",
+        "update",
+        "review",
+        "debate",
+        "debates",
+        "weigh",
+        "weighs",
+        "warn",
+        "warns",
+        "warned",
+        "announce",
+        "announces",
+        "announced",
+    }
+)
+
+_RU_UA_THEATRE_RE = re.compile(
+    r"\b(?:russia|russian|ukraine|ukrainian|kyiv|kiev|moscow|kremlin|zelensky|zelenskyy|putin|donbas|crimea|kharkiv|odesa|zaporizhzhia)\b",
+    re.IGNORECASE,
+)
+_REGION_THEATRE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("RU_UA", _RU_UA_THEATRE_RE),
+    (
+        "ME",
+        re.compile(
+            r"\b(?:israel|israeli|palestine|palestinian|gaza|west bank|tehran|iran|iranian|saudi|riyadh|uae|dubai|abu dhabi|qatar|doha|bahrain|manama|yemen|houthi|houthis|iraq|baghdad|turkey|turkish|ankara|istanbul|azerbaijan|baku|red sea)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "LATAM",
+        re.compile(
+            r"\b(?:brazil|brazilian|brasilia|argentina|argentine|buenos aires|milei|venezuela|venezuelan|caracas|uruguay|montevideo|cuba|cuban|havana|colombia|bogota|mexico|chile|peru)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "AF",
+        re.compile(
+            r"\b(?:south africa|johannesburg|pretoria|cape town|sudan|sudanese|khartoum|darfur|ethiopia|ethiopian|addis ababa|nigeria|kenya|african union|sahel)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "CA",
+        re.compile(r"\b(?:canada|canadian|ottawa|toronto|montreal|vancouver)\b", re.IGNORECASE),
+    ),
+    (
+        "AU",
+        re.compile(r"\b(?:australia|australian|canberra|sydney|melbourne)\b", re.IGNORECASE),
+    ),
+    (
+        "SG",
+        re.compile(r"\b(?:singapore|singaporean|mas|changi)\b", re.IGNORECASE),
+    ),
+    (
+        "TW",
+        re.compile(r"\b(?:taiwan|taiwanese|taipei|tsmc)\b", re.IGNORECASE),
+    ),
+    (
+        "KR",
+        re.compile(r"\b(?:south korea|korean|seoul|pyongyang)\b", re.IGNORECASE),
+    ),
+    (
+        "CN",
+        re.compile(r"\b(?:china|chinese|beijing|shanghai|shenzhen|hong kong)\b", re.IGNORECASE),
+    ),
+    (
+        "IN",
+        re.compile(r"\b(?:india|indian|new delhi|mumbai|bengaluru|rbi|modi)\b", re.IGNORECASE),
+    ),
+    (
+        "SA",
+        re.compile(r"\b(?:pakistan|pakistani|islamabad|karachi|afghanistan|afghan|kabul)\b", re.IGNORECASE),
+    ),
+    (
+        "SEA",
+        re.compile(r"\b(?:indonesia|indonesian|jakarta|myanmar|yangon|asean|malaysia|vietnam|thailand|philippines)\b", re.IGNORECASE),
+    ),
+    (
+        "US",
+        re.compile(
+            r"\b(?:united states|u\.s\.|us\b|white house|washington|pentagon|congress|senate|federal reserve|wall street|trump|biden|supreme court)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "EU",
+        re.compile(
+            r"\b(?:european union|\beu\b|brussels|eurozone|ecb|germany|berlin|france|paris|spain|madrid|italy|rome|hungary|budapest|poland|warsaw)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "UK",
+        re.compile(
+            r"\b(?:united kingdom|\buk\b|britain|british|london|westminster|downing street|bank of england)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_REGION_ALIASES: dict[str, str] = {
+    "US": "US",
+    "USA": "US",
+    "UNITED STATES": "US",
+    "RU": "RU_UA",
+    "UA": "RU_UA",
+    "RU_UA": "RU_UA",
+    "RUSSIA": "RU_UA",
+    "UKRAINE": "RU_UA",
+    "RUSSIA/UKRAINE": "RU_UA",
+    "UK": "UK",
+    "GB": "UK",
+    "BRITAIN": "UK",
+    "UNITED KINGDOM": "UK",
+    "EU": "EU",
+    "EUROPE": "EU",
+    "ES": "EU",
+    "SPAIN": "EU",
+    "HU": "EU",
+    "HUNGARY": "EU",
+    "SG": "SG",
+    "SINGAPORE": "SG",
+    "TW": "TW",
+    "TAIWAN": "TW",
+    "KR": "KR",
+    "SOUTH KOREA": "KR",
+    "KOREA": "KR",
+    "CN": "CN",
+    "CHINA": "CN",
+    "IN": "IN",
+    "INDIA": "IN",
+    "ME": "ME",
+    "MENA": "ME",
+    "MIDDLE EAST": "ME",
+    "ISRAEL": "ME",
+    "PALESTINE": "ME",
+    "IRAN": "ME",
+    "SAUDI ARABIA": "ME",
+    "UAE": "ME",
+    "QATAR": "ME",
+    "BAHRAIN": "ME",
+    "YEMEN": "ME",
+    "IRAQ": "ME",
+    "TURKEY": "ME",
+    "AZERBAIJAN": "ME",
+    "SA": "SA",
+    "SOUTH ASIA": "SA",
+    "PAKISTAN": "SA",
+    "AFGHANISTAN": "SA",
+    "SEA": "SEA",
+    "SE ASIA": "SEA",
+    "SOUTHEAST ASIA": "SEA",
+    "INDONESIA": "SEA",
+    "MYANMAR": "SEA",
+    "AF": "AF",
+    "AFRICA": "AF",
+    "SOUTH AFRICA": "AF",
+    "SUDAN": "AF",
+    "ETHIOPIA": "AF",
+    "LATAM": "LATAM",
+    "LATIN AMERICA": "LATAM",
+    "BRAZIL": "LATAM",
+    "ARGENTINA": "LATAM",
+    "VENEZUELA": "LATAM",
+    "URUGUAY": "LATAM",
+    "CUBA": "LATAM",
+    "CA": "CA",
+    "CANADA": "CA",
+    "AU": "AU",
+    "AUSTRALIA": "AU",
+    "GLOBAL": "GLOBAL",
+}
+
 
 @dataclass
 class SourceRecord:
@@ -288,6 +810,7 @@ class SourceRecord:
     domains: list[str]
     paywalled: bool
     enabled: bool
+    topic_radar: bool = False
 
 
 def slugify(name: str) -> str:
@@ -352,18 +875,18 @@ def is_within_recency_window(raw_published: str, now_utc: datetime) -> bool:
 
 
 def parse_sources_registry(md_path: Path = SOURCES_MD_PATH) -> list[SourceRecord]:
-    """Parse Table 1 (Open RSS), Table 2 (YouTube RSS), and Table 3 (Sports Open RSS) from sources_rss.md."""
+    """Parse Open RSS tables (Tables 1, 3, 4) and YouTube Topic Radar table (Table 2) from sources_rss.md."""
     text = md_path.read_text(encoding="utf-8")
     sources: list[SourceRecord] = []
     section: str | None = None
 
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith("## Table 1") or stripped.startswith("## Table 3"):
-            section = "rss"
-            continue
         if stripped.startswith("## Table 2"):
             section = "youtube_rss"
+            continue
+        if stripped.startswith("## Table "):
+            section = "rss"
             continue
         if stripped.startswith("## ") and not stripped.startswith("## Table "):
             section = None
@@ -379,9 +902,11 @@ def parse_sources_registry(md_path: Path = SOURCES_MD_PATH) -> list[SourceRecord
         if section == "rss" and len(cols) >= 5:
             outlet, region, feed_url, bias_str, domains_str = cols[:5]
             paywalled = False
+            topic_radar = False
         elif section == "youtube_rss" and len(cols) >= 6:
             outlet, region, _channel, feed_url, bias_str, domains_str = cols[:6]
             paywalled = True
+            topic_radar = True
         else:
             continue
 
@@ -402,6 +927,7 @@ def parse_sources_registry(md_path: Path = SOURCES_MD_PATH) -> list[SourceRecord
                 domains=parse_domains(domains_str),
                 paywalled=paywalled,
                 enabled=enabled,
+                topic_radar=topic_radar,
             )
         )
 
@@ -438,9 +964,9 @@ def split_into_chunks(
     body_text: str,
     source_url: str,
     *,
-    max_chunks: int = 5,
+    max_chunks: int = 6,
 ) -> list[dict[str, str]]:
-    """Split extracted article text into 1-5 clean sentence passages (`S1`..`S5`)."""
+    """Split extracted article text into 1-6 clean sentence passages (`S1`..`S6`)."""
     clean_title = strip_html_text(title).rstrip(".")
     clean_body = strip_html_text(body_text)
     sentences = [
@@ -454,7 +980,7 @@ def split_into_chunks(
         return [
             {
                 "chunk_id": f"{source_prefix}:S1",
-                "text": lead[:450],
+                "text": lead[:460],
                 "source_url": source_url,
             }
         ]
@@ -462,15 +988,15 @@ def split_into_chunks(
     passages: list[str] = []
     current = f"{clean_title}. {sentences[0]}".strip() if clean_title else sentences[0]
     for sent in sentences[1:]:
-        if len(current) + 1 + len(sent) <= 380:
+        if len(current) + 1 + len(sent) <= 420:
             current = f"{current} {sent}"
         else:
-            passages.append(current[:460])
+            passages.append(current[:480])
             current = sent
             if len(passages) >= max_chunks - 1:
                 break
     if current and len(passages) < max_chunks:
-        passages.append(current[:460])
+        passages.append(current[:480])
 
     return [
         {
@@ -480,6 +1006,11 @@ def split_into_chunks(
         }
         for idx, passage in enumerate(passages[:max_chunks], start=1)
     ]
+
+
+def is_topic_radar_item(item: Mapping[str, Any]) -> bool:
+    """True when an item comes from a YouTube Topic Radar feed (non-citable, discovery only)."""
+    return bool(item.get("topic_radar")) or item.get("feed_type") == "youtube_rss"
 
 
 def _fetch_single_source_raw(
@@ -522,23 +1053,25 @@ def _fetch_single_source_raw(
 
             parsed_dt = parse_published_datetime(published_raw)
             iso_published = parsed_dt.isoformat() if parsed_dt else now_utc.isoformat()
+            source_prefix = f"{source.id}_{seq:02d}"
 
             if source.feed_type == "youtube_rss":
-                # Never bypass paywalls: YouTube RSS keeps public title/description only.
+                # YouTube Topic Radars are strictly for topic discovery & angle scouting:
+                # never scrape/reconstruct paywalled bodies and never create citable chunk IDs.
                 clean_text = summary
                 wc = word_count(f"{title} {clean_text}")
-                if wc < 18:
+                if wc < 8:
                     stats["stubs_dropped"] += 1
                     continue
+                chunks: list[dict[str, str]] = []
             else:
                 clean_text = extract_open_rss_text(canonical, summary)
                 wc = word_count(clean_text)
                 if wc < MIN_WORD_COUNT:
                     stats["stubs_dropped"] += 1
                     continue
+                chunks = split_into_chunks(source_prefix, title, clean_text, canonical)
 
-            source_prefix = f"{source.id}_{seq:02d}"
-            chunks = split_into_chunks(source_prefix, title, clean_text, canonical)
             candidates.append(
                 {
                     "source_id": source_prefix,
@@ -547,12 +1080,13 @@ def _fetch_single_source_raw(
                     "bias_prior": source.bias_prior,
                     "feed_type": source.feed_type,
                     "paywalled": source.paywalled,
+                    "topic_radar": source.topic_radar or source.feed_type == "youtube_rss",
                     "canonical_url": canonical,
                     "source_url": canonical,
                     "url": canonical,
                     "url_hash": digest,
                     "title": title,
-                    "summary": (summary or clean_text)[:480],
+                    "summary": (summary or clean_text)[:520],
                     "word_count": wc,
                     "published_at": iso_published,
                     "domains": source.domains,
@@ -565,18 +1099,33 @@ def _fetch_single_source_raw(
         return source, [], stats, str(exc)
 
 
+def _normalize_token_stem(low: str) -> str:
+    if len(low) >= 6 and low.endswith("s") and not low.endswith(("ss", "us", "is", "as")):
+        return low[:-1]
+    return low
+
+
 def extract_salient_tokens(text: str) -> set[str]:
-    """Extract lowercase content words (>= 4 chars, non-stopword) for entity anchoring."""
-    tokens = re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", text)
+    """Extract lowercase content words (>= 4 chars or uppercase acronyms, non-stopword)."""
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9'-]{1,}", text)
     salient: set[str] = set()
     for tok in tokens:
         low = tok.lower().strip("'-")
         if len(low) >= 4 and low not in _STOPWORDS:
-            salient.add(low)
+            salient.add(_normalize_token_stem(low))
         elif tok.isupper() and len(tok) >= 2 and low not in _STOPWORDS:
-            # Preserve acronyms like AI, EU, UK, US, UN, IMF, MAS, TSMC, Fed
+            # Preserve acronyms like AI, EU, UK, US, UN, IMF, MAS, TSMC, UCL, NBA, F1
             salient.add(low)
     return salient
+
+
+def extract_entity_anchors(text: str) -> set[str]:
+    """Extract specific event entity anchors, excluding generic competition/news framing words."""
+    return {
+        tok
+        for tok in extract_salient_tokens(text)
+        if tok not in _GENERIC_ENTITY_FRAMING
+    }
 
 
 def _compute_tfidf_vectors(texts: list[str]) -> list[dict[str, float]]:
@@ -597,25 +1146,23 @@ def _compute_tfidf_vectors(texts: list[str]) -> list[dict[str, float]]:
     return vectors
 
 
-def _pairwise_cosine_matrix(
-    items: list[dict[str, Any]],
+def compute_text_cosine_matrix(
+    texts: Sequence[str],
     *,
     use_embeddings: bool = True,
 ) -> list[list[float]]:
-    n = len(items)
+    """Compute pairwise cosine similarity matrix across arbitrary texts via all-MiniLM-L6-v2 (or TF-IDF fallback)."""
+    n = len(texts)
     if n == 0:
         return []
-    texts = [
-        f"{it.get('title', '')}. {str(it.get('summary', ''))[:300]}".strip()
-        for it in items
-    ]
+    clean_texts = [str(t or "").strip() for t in texts]
 
     if use_embeddings and n >= 2:
         try:
             from sentence_transformers import SentenceTransformer  # type: ignore[import-untyped]
 
             model = SentenceTransformer(EMBEDDING_MODEL_NAME)
-            emb = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+            emb = model.encode(clean_texts, normalize_embeddings=True, show_progress_bar=False)
             matrix: list[list[float]] = [[0.0] * n for _ in range(n)]
             for i in range(n):
                 matrix[i][i] = 1.0
@@ -628,7 +1175,7 @@ def _pairwise_cosine_matrix(
         except Exception:
             pass
 
-    vecs = _compute_tfidf_vectors(texts)
+    vecs = _compute_tfidf_vectors(clean_texts)
     matrix = [[0.0] * n for _ in range(n)]
     for i in range(n):
         matrix[i][i] = 1.0
@@ -643,6 +1190,18 @@ def _pairwise_cosine_matrix(
             matrix[i][j] = sim
             matrix[j][i] = sim
     return matrix
+
+
+def _pairwise_cosine_matrix(
+    items: list[dict[str, Any]],
+    *,
+    use_embeddings: bool = True,
+) -> list[list[float]]:
+    texts = [
+        f"{it.get('title', '')}. {str(it.get('summary', ''))[:300]}".strip()
+        for it in items
+    ]
+    return compute_text_cosine_matrix(texts, use_embeddings=use_embeddings)
 
 
 def deduplicate_near_identical_items(
@@ -667,8 +1226,8 @@ def deduplicate_near_identical_items(
     return kept_indices, dropped
 
 
-def is_dedicated_sports_item(item: dict[str, Any]) -> bool:
-    """True when an item comes from a dedicated Sports RSS feed (e.g. ESPN NBA, BBC Sport Football)."""
+def is_dedicated_sports_item(item: Mapping[str, Any]) -> bool:
+    """True when an item comes from a dedicated Sports RSS feed (Table 3)."""
     raw_domains = [
         re.sub(r"\(.*?\)", "", str(d)).strip().lower()
         for d in item.get("domains", [])
@@ -677,19 +1236,91 @@ def is_dedicated_sports_item(item: dict[str, Any]) -> bool:
     return bool(raw_domains) and all(d in _SPORTS_SUBDOMAINS for d in raw_domains)
 
 
+def infer_sports_subtags(items: Sequence[Mapping[str, Any]], text: str = "") -> list[str]:
+    """Infer specific sport/league tags (Premier League, La Liga, Serie A, Bundesliga, Champions League, NBA, F1, Cricket, Tennis, Golf, Badminton)."""
+    combined = (
+        text
+        + " "
+        + " ".join(
+            f"{it.get('title', '')} {str(it.get('summary', ''))[:180]}" for it in items
+        )
+    ).lower()
+
+    matched: list[str] = []
+    for label, patterns in _SPORTS_SUBTAG_PATTERNS:
+        if any(
+            re.search(rf"(?<![a-z0-9]){re.escape(pat)}(?![a-z0-9])", combined)
+            for pat in patterns
+        ):
+            if label not in matched:
+                matched.append(label)
+    return matched
+
+
+_VERIFIED_SPORTS_OUTLET_PREFIXES = (
+    "bbc sport",
+    "sky sports",
+    "espn",
+    "the guardian — ",
+    "cbs sports",
+    "yahoo sports",
+    "the athletic",
+    "formula 1 official",
+    "autosport",
+)
+
+
+def is_verified_sports_fallback_item(item: Mapping[str, Any]) -> bool:
+    """True strictly for open-RSS verified dedicated sports desks (Table 3) covering PL/top European football, NBA, F1, Cricket, or Tennis."""
+    if is_topic_radar_item(item) or not is_dedicated_sports_item(item):
+        return False
+    if not item.get("chunk_ids"):
+        return False
+
+    outlet_low = str(item.get("outlet") or "").strip().lower()
+    if not outlet_low.startswith(_VERIFIED_SPORTS_OUTLET_PREFIXES):
+        return False
+
+    raw_domains = {
+        re.sub(r"\(.*?\)", "", str(d)).strip().lower()
+        for d in item.get("domains", [])
+        if str(d).strip()
+    }
+    if raw_domains & _VERIFIED_SPORTS_FALLBACK_BEATS:
+        return True
+
+    inferred = {tag.lower() for tag in infer_sports_subtags([item])}
+    return bool(inferred & _VERIFIED_SPORTS_FALLBACK_BEATS)
+
+
 def classify_cluster_lane(
-    items: list[dict[str, Any]],
-    headline_candidates: list[str] | None = None,
-    primary_domains: list[str] | None = None,
+    items: Sequence[Mapping[str, Any]],
+    headline_candidates: Sequence[str] | None = None,
+    primary_domains: Sequence[str] | None = None,
 ) -> str:
     """Classify a cluster into one of four balanced editorial lanes: sports, tech, markets, geopolitics."""
     if primary_domains:
         lowered = [d.strip().lower() for d in primary_domains if d.strip()]
         if any(d in _SPORTS_SUBDOMAINS for d in lowered):
             return "sports"
-        if any(d in {"ai", "technology", "tech", "semiconductors/chips", "chips", "semiconductors", "cybersecurity"} for d in lowered):
+        if any(
+            d
+            in {
+                "ai",
+                "technology",
+                "tech",
+                "semiconductors/chips",
+                "chips",
+                "semiconductors",
+                "cybersecurity",
+            }
+            for d in lowered
+        ):
             return "tech"
-        if any(d in {"markets", "business", "macroeconomics", "macro"} for d in lowered) and "geopolitics" not in lowered:
+        if (
+            any(d in {"markets", "business", "macroeconomics", "macro"} for d in lowered)
+            and "geopolitics" not in lowered
+        ):
             return "markets"
 
     if items:
@@ -700,7 +1331,7 @@ def classify_cluster_lane(
     text = " ".join(
         headline_candidates
         if headline_candidates
-        else [f"{it.get('title', '')} {str(it.get('summary', ''))[:140]}" for it in items]
+        else [f"{it.get('title', '')} {str(it.get('summary', ''))[:160]}" for it in items]
     ).lower()
 
     def _hits(keywords: frozenset[str]) -> int:
@@ -711,10 +1342,11 @@ def classify_cluster_lane(
         )
 
     s_hits = _hits(_SPORTS_KEYWORDS)
+    strong_sport = _hits(_STRONG_SPORTS_PHRASES) >= 1
     t_hits = _hits(_TECH_KEYWORDS)
     m_hits = _hits(_MARKETS_KEYWORDS)
 
-    if s_hits >= 2 and s_hits >= t_hits and s_hits >= m_hits:
+    if (s_hits >= 2 or (strong_sport and s_hits >= 1)) and s_hits >= t_hits and s_hits >= m_hits:
         return "sports"
     if t_hits >= 2 and t_hits >= m_hits:
         return "tech"
@@ -723,7 +1355,7 @@ def classify_cluster_lane(
     return "geopolitics"
 
 
-def derive_cluster_domains(items: list[dict[str, Any]], lane: str) -> list[str]:
+def derive_cluster_domains(items: Sequence[Mapping[str, Any]], lane: str) -> list[str]:
     """Derive clean domains so general outlets' multi-beat feed tags don't mislabel non-sports stories as Sports."""
     if lane == "sports":
         sub_domains: list[str] = ["Sports"]
@@ -733,10 +1365,15 @@ def derive_cluster_domains(items: list[dict[str, Any]], lane: str) -> list[str]:
                     clean_d = str(d).strip()
                     if clean_d and clean_d not in sub_domains:
                         sub_domains.append(clean_d)
+        for tag in infer_sports_subtags(items):
+            if tag not in sub_domains:
+                sub_domains.append(tag)
         return sub_domains
 
     collected: list[str] = []
     for it in items:
+        if is_topic_radar_item(it) and any(not is_topic_radar_item(x) for x in items):
+            continue
         for d in it.get("domains", []):
             clean_d = re.sub(r"\s*\(.*?\)", "", str(d)).strip()
             if not clean_d or clean_d.lower() in _SPORTS_SUBDOMAINS:
@@ -746,37 +1383,326 @@ def derive_cluster_domains(items: list[dict[str, Any]], lane: str) -> list[str]:
     return collected or ["Geopolitics"]
 
 
+def normalize_region_code(raw_region: str | None) -> str:
+    cleaned = str(raw_region or "").strip().rstrip("*").upper()
+    if not cleaned:
+        return "GLOBAL"
+    return _REGION_ALIASES.get(cleaned, cleaned)
+
+
+def infer_primary_story_region(
+    cluster: Mapping[str, Any],
+    primary_regions: Sequence[str] | None = None,
+) -> str:
+    """Infer the primary subject region of a cluster (e.g. 'US', 'RU_UA', 'ME', 'LATAM', 'AF', 'SG', 'IN') so per-region caps stop US or Russia/Ukraine flooding."""
+    headlines = list(cluster.get("headline_candidates") or [])
+    items = list(cluster.get("items") or [])
+    lead_text = " ".join(
+        headlines[:4]
+        + [
+            f"{it.get('title', '')} {str(it.get('summary', ''))[:160]}"
+            for it in items[:4]
+        ]
+    ).strip()
+
+    # Always classify Russia/Ukraine war stories into RU_UA even when reported by UK/EU/US outlets
+    if lead_text and _RU_UA_THEATRE_RE.search(lead_text):
+        return "RU_UA"
+
+    if primary_regions:
+        for reg in primary_regions:
+            norm = normalize_region_code(reg)
+            if norm != "GLOBAL":
+                # Check if UK/EU/US outlet region masks a specific global theatre in the headline
+                for theatre_code, pattern in _REGION_THEATRE_PATTERNS:
+                    if theatre_code not in {"US", "UK", "EU"} and lead_text and pattern.search(lead_text):
+                        return theatre_code
+                return norm
+
+    if lead_text:
+        for theatre_code, pattern in _REGION_THEATRE_PATTERNS:
+            if pattern.search(lead_text):
+                return theatre_code
+
+    for reg in cluster.get("regions") or []:
+        norm = normalize_region_code(str(reg))
+        if norm != "GLOBAL":
+            return norm
+
+    for it in items:
+        norm = normalize_region_code(str(it.get("region") or ""))
+        if norm != "GLOBAL":
+            return norm
+
+    return "GLOBAL"
+
+
+def cluster_representation_text(cluster: Mapping[str, Any]) -> str:
+    """Build combined title + lead summary text for cluster-level cosine deduplication."""
+    headlines = [str(h).strip() for h in (cluster.get("headline_candidates") or []) if str(h).strip()]
+    items = list(cluster.get("items") or [])
+    if not headlines and items:
+        headlines = [str(it.get("title") or "").strip() for it in items[:3] if str(it.get("title") or "").strip()]
+    summaries = [
+        str(it.get("summary") or "").strip()[:220]
+        for it in items[:3]
+        if str(it.get("summary") or "").strip()
+    ]
+    return ". ".join([*headlines[:3], *summaries[:2]]).strip()
+
+
+def clusters_are_duplicate_event(
+    cluster_a: Mapping[str, Any],
+    cluster_b: Mapping[str, Any],
+    *,
+    cosine_sim: float | None = None,
+    cosine_threshold: float = CLUSTER_MERGE_COSINE,
+) -> bool:
+    """Return True if two clusters cover the same breaking news event (cosine > 0.72 or overlapping top salient entities)."""
+    if cosine_sim is not None and cosine_sim > cosine_threshold:
+        return True
+
+    text_a = " ".join((cluster_a.get("headline_candidates") or [])[:3]) or cluster_representation_text(cluster_a)
+    text_b = " ".join((cluster_b.get("headline_candidates") or [])[:3]) or cluster_representation_text(cluster_b)
+
+    anchors_a = extract_entity_anchors(text_a)
+    anchors_b = extract_entity_anchors(text_b)
+    if not anchors_a or not anchors_b:
+        return False
+
+    shared = anchors_a & anchors_b
+    smaller = min(len(anchors_a), len(anchors_b))
+    union = len(anchors_a | anchors_b)
+    overlap_coeff = len(shared) / max(1, smaller)
+    jaccard = len(shared) / max(1, union)
+
+    if len(shared) >= 2 and overlap_coeff >= 0.48:
+        return True
+    if len(shared) >= 3 and jaccard >= 0.34:
+        return True
+    return False
+
+
+def _merge_two_cluster_dicts(
+    primary: dict[str, Any],
+    secondary: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Absorb non-duplicate outlet items, headlines, regions, and radar angles from secondary into primary."""
+    merged = dict(primary)
+    primary_items = list(primary.get("items") or [])
+    seen_outlets = {str(it.get("outlet") or "") for it in primary_items if it.get("outlet")}
+    seen_urls = {
+        str(it.get("canonical_url") or it.get("url") or "")
+        for it in primary_items
+        if it.get("canonical_url") or it.get("url")
+    }
+
+    radar_angles = list(primary.get("radar_angles") or [])
+    for sec_angle in secondary.get("radar_angles") or []:
+        if sec_angle not in radar_angles:
+            radar_angles.append(sec_angle)
+
+    for it in secondary.get("items") or []:
+        if is_topic_radar_item(it):
+            angle = f"{it.get('outlet', 'Radar')}: {it.get('title', '')}".strip(": ")
+            if angle and angle not in radar_angles:
+                radar_angles.append(angle)
+            continue
+        outlet = str(it.get("outlet") or "")
+        url = str(it.get("canonical_url") or it.get("url") or "")
+        if (outlet and outlet in seen_outlets) or (url and url in seen_urls):
+            continue
+        if len(primary_items) < MAX_ITEMS_PER_CLUSTER:
+            primary_items.append(it)
+            if outlet:
+                seen_outlets.add(outlet)
+            if url:
+                seen_urls.add(url)
+
+    headlines = list(
+        dict.fromkeys(
+            [
+                *(primary.get("headline_candidates") or []),
+                *(secondary.get("headline_candidates") or []),
+                *(it.get("title", "") for it in primary_items if it.get("title")),
+            ]
+        )
+    )[:5]
+    citable_items = [it for it in primary_items if not is_topic_radar_item(it)] or primary_items
+    regions = list(
+        dict.fromkeys(
+            it.get("region")
+            for it in citable_items
+            if it.get("region") and str(it.get("region")) != "GLOBAL"
+        )
+    ) or list(primary.get("regions") or ["GLOBAL"])
+    lane = str(primary.get("lane") or classify_cluster_lane(citable_items, headlines))
+
+    merged["items"] = primary_items
+    merged["headline_candidates"] = headlines
+    merged["regions"] = regions
+    merged["domains"] = derive_cluster_domains(citable_items, lane)
+    merged["item_count"] = len(citable_items)
+    merged["outlet_count"] = len({it.get("outlet") for it in primary_items if it.get("outlet")})
+    merged["mean_bias_prior"] = round(
+        sum(float(it.get("bias_prior", 0.0)) for it in citable_items) / max(1, len(citable_items)),
+        3,
+    )
+    if radar_angles:
+        merged["radar_angles"] = radar_angles[:5]
+    return merged
+
+
+def merge_duplicate_clusters(
+    clusters: Sequence[dict[str, Any]],
+    *,
+    cosine_threshold: float = CLUSTER_MERGE_COSINE,
+    use_embeddings: bool = True,
+) -> list[dict[str, Any]]:
+    """Merge/deduplicate clusters sharing cosine similarity > 0.72 or overlapping top salient entities."""
+    if len(clusters) <= 1:
+        return [dict(c) for c in clusters]
+
+    rep_texts = [cluster_representation_text(c) for c in clusters]
+    head_texts = [
+        " ".join((c.get("headline_candidates") or [])[:2]).strip() or rep_texts[idx]
+        for idx, c in enumerate(clusters)
+    ]
+    rep_sim = compute_text_cosine_matrix(rep_texts, use_embeddings=use_embeddings)
+    head_sim = compute_text_cosine_matrix(head_texts, use_embeddings=use_embeddings)
+
+    merged_list: list[dict[str, Any]] = []
+    kept_orig_indices: list[int] = []
+
+    for idx, cand in enumerate(clusters):
+        matched_pos: int | None = None
+        for pos, orig_idx in enumerate(kept_orig_indices):
+            best_cos = max(rep_sim[idx][orig_idx], head_sim[idx][orig_idx]) if use_embeddings else None
+            # Under pure TF-IDF fallback (`use_embeddings=False`), lexical cosine >= 0.55 on multi-sentence representations is also an exact-event duplicate.
+            if not use_embeddings and max(rep_sim[idx][orig_idx], head_sim[idx][orig_idx]) > cosine_threshold:
+                best_cos = max(rep_sim[idx][orig_idx], head_sim[idx][orig_idx])
+            if clusters_are_duplicate_event(
+                merged_list[pos],
+                cand,
+                cosine_sim=best_cos,
+                cosine_threshold=cosine_threshold,
+            ):
+                matched_pos = pos
+                break
+
+        if matched_pos is not None:
+            merged_list[matched_pos] = _merge_two_cluster_dicts(merged_list[matched_pos], cand)
+        else:
+            merged_list.append(dict(cand))
+            kept_orig_indices.append(idx)
+
+    return merged_list
+
+
 def select_domain_balanced_entries(
     ranked_entries: list[tuple[str, Any]],
     *,
     quotas: dict[str, int],
     max_total: int,
+    entry_regions: Sequence[str] | None = None,
+    max_per_region: int | None = None,
 ) -> list[Any]:
-    """Reserve per-lane minimum slots first, then fill remaining capacity by overall rank."""
+    """Reserve per-lane minimum slots first, then fill remaining capacity by overall rank while enforcing optional per-region caps."""
     selected: list[Any] = []
     selected_idx: set[int] = set()
-    lane_Order = ("sports", "tech", "markets", "geopolitics")
+    region_counts: dict[str, int] = {}
+    lane_order = ("sports", "tech", "markets", "geopolitics")
 
-    for lane in lane_Order:
+    def _region_allowed(idx: int) -> bool:
+        if max_per_region is None or entry_regions is None or idx >= len(entry_regions):
+            return True
+        reg = entry_regions[idx]
+        if not reg or reg == "GLOBAL":
+            return True
+        return region_counts.get(reg, 0) < max_per_region
+
+    def _record(idx: int, payload: Any) -> None:
+        selected.append(payload)
+        selected_idx.add(idx)
+        if entry_regions is not None and idx < len(entry_regions):
+            reg = entry_regions[idx]
+            if reg and reg != "GLOBAL":
+                region_counts[reg] = region_counts.get(reg, 0) + 1
+
+    for lane in lane_order:
         quota = quotas.get(lane, 0)
         taken = 0
         for idx, (entry_lane, payload) in enumerate(ranked_entries):
             if taken >= quota or len(selected) >= max_total:
                 break
-            if idx in selected_idx or entry_lane != lane:
+            if idx in selected_idx or entry_lane != lane or not _region_allowed(idx):
                 continue
-            selected.append(payload)
-            selected_idx.add(idx)
+            _record(idx, payload)
             taken += 1
 
     for idx, (_entry_lane, payload) in enumerate(ranked_entries):
         if len(selected) >= max_total:
             break
-        if idx not in selected_idx:
-            selected.append(payload)
-            selected_idx.add(idx)
+        if idx not in selected_idx and _region_allowed(idx):
+            _record(idx, payload)
 
     return selected
+
+
+def _assemble_cluster_dict(
+    cluster_items: list[dict[str, Any]],
+    *,
+    coherence: float,
+    date_tag: str,
+    seq: int,
+    verified_sports_single_outlet: bool = False,
+) -> dict[str, Any]:
+    citable_items = [it for it in cluster_items if not is_topic_radar_item(it)]
+    radar_items = [it for it in cluster_items if is_topic_radar_item(it)]
+    active_items = citable_items or cluster_items
+
+    headlines = [it["title"] for it in active_items[:5] if it.get("title")]
+    lane = "sports" if verified_sports_single_outlet else classify_cluster_lane(active_items, headlines)
+    regions = list(
+        dict.fromkeys(
+            it["region"]
+            for it in active_items
+            if it.get("region") and str(it.get("region")) != "GLOBAL"
+        )
+    ) or ["GLOBAL"]
+    domains = derive_cluster_domains(active_items, lane)
+    mean_bias = round(
+        sum(float(it.get("bias_prior", 0.0)) for it in active_items) / max(1, len(active_items)),
+        3,
+    )
+    lead_slug = slugify(active_items[0].get("title", "story"))[:42].strip("_") or "story"
+    primary_region = infer_primary_story_region(
+        {"headline_candidates": headlines, "items": active_items, "regions": regions}
+    )
+    cluster_dict: dict[str, Any] = {
+        "cluster_id": f"event_{date_tag}_{seq:02d}_{lead_slug}",
+        "lane": lane,
+        "primary_region": primary_region,
+        "regions": regions,
+        "domains": domains,
+        "headline_candidates": headlines,
+        "item_count": len(active_items),
+        "outlet_count": len({it["outlet"] for it in cluster_items if it.get("outlet")}),
+        "open_rss_outlet_count": len({it["outlet"] for it in active_items if it.get("outlet")}),
+        "coherence_cosine": round(coherence, 3),
+        "mean_bias_prior": mean_bias,
+        "verified_sports_single_outlet": verified_sports_single_outlet,
+        # Store only citable open-RSS items in `items` so downstream Stage 1 & Stage 3
+        # never cite or quote YouTube Topic Radar feeds as factual sources.
+        "items": active_items,
+    }
+    if radar_items:
+        cluster_dict["radar_angles"] = [
+            f"{it.get('outlet', 'Radar')}: {it.get('title', '')}".strip(": ")
+            for it in radar_items[:5]
+            if it.get("title")
+        ]
+    return cluster_dict
 
 
 def build_candidate_clusters(
@@ -784,13 +1710,28 @@ def build_candidate_clusters(
     *,
     use_embeddings: bool = True,
 ) -> list[dict[str, Any]]:
-    """Cluster ingested articles into coherent 2+ outlet news event clusters."""
-    if len(items) < 2:
+    """Cluster ingested articles into coherent event clusters with zero duplicate breaking events and dedicated per-lane slots."""
+    if not items:
+        return []
+
+    date_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    if len(items) == 1:
+        if is_verified_sports_fallback_item(items[0]):
+            return [
+                _assemble_cluster_dict(
+                    [items[0]],
+                    coherence=1.0,
+                    date_tag=date_tag,
+                    seq=1,
+                    verified_sports_single_outlet=True,
+                )
+            ]
         return []
 
     sim_matrix = _pairwise_cosine_matrix(items, use_embeddings=use_embeddings)
     kept_indices, _ = deduplicate_near_identical_items(items, sim_matrix)
-    if len(kept_indices) < 2:
+    if not kept_indices:
         return []
 
     token_sets = {
@@ -807,12 +1748,10 @@ def build_candidate_clusters(
             return True
         if sim >= EVENT_CLUSTER_SEED_COSINE and shared >= 2:
             return True
-        # Pure lexical fallback threshold when sentence-transformers is bypassed
         if not use_embeddings and sim >= 0.30 and shared >= 2:
             return True
         return False
 
-    # Rank candidate seeds by how many distinct outlets corroborate them
     neighbor_outlets: dict[int, set[str]] = {}
     for i in kept_indices:
         outlets = {items[i]["outlet"]}
@@ -824,6 +1763,7 @@ def build_candidate_clusters(
     ordered_seeds = sorted(
         kept_indices,
         key=lambda i: (
+            0 if is_topic_radar_item(items[i]) else 1,
             len(neighbor_outlets[i]),
             items[i].get("word_count", 0),
         ),
@@ -831,7 +1771,7 @@ def build_candidate_clusters(
     )
 
     assigned: set[int] = set()
-    raw_clusters: list[tuple[float, list[int]]] = []
+    prelim_clusters: list[dict[str, Any]] = []
 
     for seed in ordered_seeds:
         if seed in assigned or len(neighbor_outlets[seed]) < 2:
@@ -845,7 +1785,14 @@ def build_candidate_clusters(
             for j in kept_indices
             if j != seed and j not in assigned and _same_event(seed, j)
         ]
-        candidates.sort(key=lambda j: sim_matrix[seed][j], reverse=True)
+        # Prefer open-RSS factual articles first, then higher similarity
+        candidates.sort(
+            key=lambda j: (
+                0 if is_topic_radar_item(items[j]) else 1,
+                sim_matrix[seed][j],
+            ),
+            reverse=True,
+        )
 
         for cand in candidates:
             cand_outlet = items[cand]["outlet"]
@@ -855,17 +1802,21 @@ def build_candidate_clusters(
             min_mean = EVENT_CLUSTER_MEAN_COSINE if use_embeddings else 0.26
             if mean_sim < min_mean:
                 continue
+            open_count = sum(1 for m in members if not is_topic_radar_item(items[m]))
+            if not is_topic_radar_item(items[cand]) and open_count >= MAX_ITEMS_PER_CLUSTER:
+                continue
             members.append(cand)
             seen_outlets.add(cand_outlet)
-            if len(members) >= MAX_ITEMS_PER_CLUSTER:
+            if sum(1 for m in members if not is_topic_radar_item(items[m])) >= MAX_ITEMS_PER_CLUSTER:
                 break
 
-        if len(seen_outlets) >= 2:
+        open_members = [m for m in members if not is_topic_radar_item(items[m])]
+        # Require 2+ total distinct outlets AND at least 1 open-text RSS article with citable chunks
+        if len(seen_outlets) >= 2 and len(open_members) >= 1:
             assigned.update(members)
-            # Absorb overflow articles on the same mega-event so remaining cluster
-            # slots cover distinct global news topics rather than sibling sub-clusters.
+            # Absorb overflow articles on the same mega-event
             for extra_j in candidates:
-                if extra_j not in assigned and sim_matrix[seed][extra_j] >= 0.56:
+                if extra_j not in assigned and sim_matrix[seed][extra_j] >= 0.54:
                     assigned.add(extra_j)
             pair_sims = [
                 sim_matrix[a][b]
@@ -873,53 +1824,95 @@ def build_candidate_clusters(
                 for b in members[idx_a + 1 :]
             ]
             avg_coh = sum(pair_sims) / max(1, len(pair_sims))
-            raw_clusters.append((avg_coh, members))
+            prelim_clusters.append(
+                _assemble_cluster_dict(
+                    [items[m] for m in members],
+                    coherence=avg_coh,
+                    date_tag=date_tag,
+                    seq=len(prelim_clusters) + 1,
+                )
+            )
 
-    raw_clusters.sort(
-        key=lambda entry: (len(entry[1]), round(entry[0], 3)),
+    prelim_clusters.sort(
+        key=lambda c: (
+            int(c.get("outlet_count", 0)),
+            int(c.get("open_rss_outlet_count", 0)),
+            float(c.get("coherence_cosine", 0.0)),
+        ),
         reverse=True,
     )
 
-    ranked_with_lanes: list[tuple[str, tuple[float, list[int], str]]] = []
-    for coherence, member_indices in raw_clusters:
-        member_items = [items[i] for i in member_indices]
-        headlines = [it["title"] for it in member_items[:5]]
-        lane = classify_cluster_lane(member_items, headlines)
-        ranked_with_lanes.append((lane, (coherence, member_indices, lane)))
-
-    chosen_clusters = select_domain_balanced_entries(
-        ranked_with_lanes,
-        quotas=LANE_CANDIDATE_QUOTAS,
-        max_total=MAX_CANDIDATE_CLUSTERS,
+    # Deduplicate/merge sibling clusters covering the same breaking event (cosine > 0.72 or entity overlap)
+    deduped_clusters = merge_duplicate_clusters(
+        prelim_clusters,
+        cosine_threshold=CLUSTER_MERGE_COSINE,
+        use_embeddings=use_embeddings,
     )
 
-    date_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
-    clusters: list[dict[str, Any]] = []
-    for seq, (coherence, member_indices, lane) in enumerate(chosen_clusters, start=1):
-        cluster_items = [items[i] for i in member_indices]
-        regions = list(dict.fromkeys(it["region"] for it in cluster_items if it.get("region")))
-        domains = derive_cluster_domains(cluster_items, lane)
-        mean_bias = round(
-            sum(float(it.get("bias_prior", 0.0)) for it in cluster_items) / len(cluster_items),
-            3,
+    # 1-outlet fallback strictly for verified sports outlets (PL/La Liga/Serie A/Bundesliga/UCL, NBA, F1, Cricket, Tennis)
+    # when multi-outlet clustering leaves fewer Sports candidates than the reserved Sports quota.
+    sports_count = sum(1 for c in deduped_clusters if c.get("lane") == "sports")
+    sports_needed = max(0, LANE_CANDIDATE_QUOTAS.get("sports", 6) - sports_count)
+    if sports_needed > 0:
+        unassigned_sports = [
+            i
+            for i in kept_indices
+            if i not in assigned and is_verified_sports_fallback_item(items[i])
+        ]
+        unassigned_sports.sort(
+            key=lambda i: int(items[i].get("word_count", 0)),
+            reverse=True,
         )
-        lead_slug = slugify(cluster_items[0].get("title", "story"))[:42].strip("_") or "story"
-        clusters.append(
-            {
-                "cluster_id": f"event_{date_tag}_{seq:02d}_{lead_slug}",
-                "lane": lane,
-                "regions": regions,
-                "domains": domains,
-                "headline_candidates": [it["title"] for it in cluster_items[:5]],
-                "item_count": len(cluster_items),
-                "outlet_count": len({it["outlet"] for it in cluster_items}),
-                "coherence_cosine": round(coherence, 3),
-                "mean_bias_prior": mean_bias,
-                "items": cluster_items,
-            }
-        )
+        added_fallbacks: list[dict[str, Any]] = []
+        for idx_s in unassigned_sports:
+            if len(added_fallbacks) >= sports_needed:
+                break
+            cand_cluster = _assemble_cluster_dict(
+                [items[idx_s]],
+                coherence=1.0,
+                date_tag=date_tag,
+                seq=len(deduped_clusters) + len(added_fallbacks) + 1,
+                verified_sports_single_outlet=True,
+            )
+            if any(
+                clusters_are_duplicate_event(existing, cand_cluster)
+                for existing in (*deduped_clusters, *added_fallbacks)
+            ):
+                continue
+            added_fallbacks.append(cand_cluster)
+            assigned.add(idx_s)
 
-    return clusters
+        if added_fallbacks:
+            deduped_clusters = merge_duplicate_clusters(
+                [*deduped_clusters, *added_fallbacks],
+                cosine_threshold=CLUSTER_MERGE_COSINE,
+                use_embeddings=use_embeddings,
+            )
+
+    ranked_entries = [(str(c.get("lane") or "geopolitics"), c) for c in deduped_clusters]
+    entry_regions = [str(c.get("primary_region") or "GLOBAL") for c in deduped_clusters]
+
+    chosen_clusters = select_domain_balanced_entries(
+        ranked_entries,
+        quotas=LANE_CANDIDATE_QUOTAS,
+        max_total=MAX_CANDIDATE_CLUSTERS,
+        entry_regions=entry_regions,
+        max_per_region=MAX_CANDIDATES_PER_PRIMARY_REGION,
+    )
+
+    final_clusters: list[dict[str, Any]] = []
+    for seq, cluster in enumerate(chosen_clusters, start=1):
+        updated = dict(cluster)
+        lead_title = (
+            (updated.get("headline_candidates") or ["story"])[0]
+            if updated.get("headline_candidates")
+            else "story"
+        )
+        lead_slug = slugify(str(lead_title))[:42].strip("_") or "story"
+        updated["cluster_id"] = f"event_{date_tag}_{seq:02d}_{lead_slug}"
+        final_clusters.append(updated)
+
+    return final_clusters
 
 
 def run_ingest(max_per_feed: int = 12, parse_only: bool = False) -> dict[str, Any]:
@@ -940,7 +1933,7 @@ def run_ingest(max_per_feed: int = 12, parse_only: bool = False) -> dict[str, An
     errors: list[dict[str, str]] = []
 
     if not parse_only:
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             futures = [
                 pool.submit(_fetch_single_source_raw, src, max_per_feed, now_utc)
                 for src in enabled_sources
@@ -982,6 +1975,8 @@ def run_ingest(max_per_feed: int = 12, parse_only: bool = False) -> dict[str, An
         "registry_summary": {
             "total_sources": len(sources),
             "enabled_sources": len(enabled_sources),
+            "enabled_open_rss": sum(1 for s in enabled_sources if s.feed_type == "rss"),
+            "enabled_youtube_radars": sum(1 for s in enabled_sources if s.feed_type == "youtube_rss"),
             "skipped_todo_verify": len(skipped_sources),
             "skipped_ids": [s.id for s in skipped_sources],
         },
@@ -1010,10 +2005,11 @@ def main() -> None:
     result = run_ingest(max_per_feed=args.max_per_feed, parse_only=args.parse_only)
     summary = result["registry_summary"]
     print(
-        f"Done: {summary['enabled_sources']} enabled / "
+        f"Done: {summary['enabled_sources']} enabled "
+        f"({summary['enabled_open_rss']} open RSS + {summary['enabled_youtube_radars']} YouTube radars) / "
         f"{summary['skipped_todo_verify']} skipped (TODO_VERIFY_*), "
         f"{result['ingest_stats']['kept']} items kept -> "
-        f"{result['cluster_count']} multi-outlet event cluster(s) -> {OUTPUT_PATH}"
+        f"{result['cluster_count']} candidate event cluster(s) -> {OUTPUT_PATH}"
     )
 
 

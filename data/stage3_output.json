@@ -1,9 +1,11 @@
 {
-  "generated_at": "2026-12-27T13:20:53.228342+00:00",
+  "generated_at": "2026-12-30T15:36:22.581883+00:00",
   "dry_run": true,
   "mock_nli": true,
-  "total_latency_ms": 1.65,
+  "total_latency_ms": 2.16,
+  "publish_ready_input_count": 1,
   "story_count": 1,
+  "skipped_story_count": 0,
   "rejected_claim_count": 1,
   "stories": [
     {
@@ -25,9 +27,9 @@
           "EU"
         ],
         "body": {
-          "what_happened": "Several large software firms have begun rolling out AI agents that can break a goal into steps, use workplace apps, and draft or code under human supervision, according to the sample source chunks. The shift is from chatbots that answer one prompt to systems that carry out a workflow and report back for approval.",
+          "what_happened": "Several large software firms have begun rolling out AI agents that can break a goal into steps, use workplace apps, and draft or code under human supervision, according to recent company briefings. The shift is from chatbots that answer one prompt to systems that carry out a workflow and report back for approval.",
           "why_it_matters": "The bottleneck is moving from generating text to verifying it. Firms gain speed on routine research, support and coding tasks, but errors can now propagate across several steps before a person notices. That makes audit trails, permissions and evaluation tests as commercially important as the underlying model.",
-          "what_happens_next": "Watch whether employers publish error rates from real deployments, whether regulators treat agent actions as the deploying firm's responsibility, and whether universities redesign assessments around supervised tool use rather than prohibition alone."
+          "what_happens_next": "Attention turns to whether employers publish error rates from live deployments, whether regulators treat agent actions as the deploying firm's responsibility, and whether universities redesign assessments around supervised tool use rather than prohibition."
         },
         "include_gen_z_implications": true,
         "gen_z_implications": "For students, the shift matters less as a new app and more as a change in what entry-level work looks like: routine drafting, coding and research tasks are exactly what agents automate first. That raises the premium on verification, domain judgement and building with these tools, while internships may test supervised agent workflows rather than unaided output alone. Universities that only ban the tools risk leaving graduates fluent in neither method.",
@@ -51,7 +53,7 @@
           ]
         },
         "uncertainties": [
-          "Sample chunks do not provide independently audited error rates."
+          "Deploying firms have not yet published independently audited error rates."
         ],
         "source_outlets": [
           "CNA",
@@ -61,6 +63,8 @@
           "POLITICO Europe"
         ]
       },
+      "sources": [],
+      "chunk_urls": {},
       "facet_breakdown": {
         "story_id": "mock_ai_agents_001",
         "facets": [
@@ -401,13 +405,14 @@
         }
       ],
       "telemetry": {
-        "latency_ms": 0.98,
+        "latency_ms": 1.11,
         "json_compliant": true,
         "mock_nli": true,
         "dry_run": true
       }
     }
   ],
+  "skipped_stories": [],
   "rejected_nli_claims": [
     {
       "facet_id": "facet_4",

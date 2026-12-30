@@ -1,28 +1,22 @@
 {
-  "generated_at": "2026-12-30T05:59:49.114790+00:00",
+  "generated_at": "2026-12-30T15:36:20.710943+00:00",
   "dry_run": true,
   "parse_only": true,
   "min_word_count_open_rss": 250,
   "registry_summary": {
-    "total_sources": 53,
-    "enabled_sources": 38,
-    "skipped_todo_verify": 15,
+    "total_sources": 111,
+    "enabled_sources": 104,
+    "enabled_open_rss": 89,
+    "enabled_youtube_radars": 15,
+    "skipped_todo_verify": 7,
     "skipped_ids": [
       "today",
-      "the_straits_times",
-      "the_business_times_singapore",
-      "focus_taiwan_cna_english",
-      "taipei_times",
       "taiwan_news",
-      "digitimes_asia",
-      "yonhap_news_agency_english",
-      "the_korea_herald",
       "korea_joongang_daily",
       "arirang_news",
-      "xinhua_english",
-      "cgtn",
-      "sixth_tone",
-      "the_economic_times"
+      "yemen_news_agency_saba",
+      "dawn_pakistan",
+      "addis_standard_ethiopia"
     ]
   },
   "ingest_stats": {
@@ -50,7 +44,8 @@
         "Technology"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "deutsche_welle_dw_english",
@@ -66,7 +61,8 @@
         "Sports (Football)"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "france_24_english",
@@ -81,7 +77,8 @@
         "Business"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "politico_europe",
@@ -97,7 +94,8 @@
         "AI"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "bbc_news_world",
@@ -113,7 +111,8 @@
         "Sports"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_guardian_world",
@@ -132,7 +131,8 @@
         "Tennis)"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "sky_news_world",
@@ -149,7 +149,8 @@
         "F1)"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_independent_world",
@@ -165,7 +166,8 @@
         "Sports"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "cna_channel_newsasia",
@@ -184,7 +186,131 @@
         "Sports"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_straits_times",
+      "outlet": "The Straits Times",
+      "region": "SG",
+      "feed_url": "https://www.straitstimes.com/news/singapore/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Technology",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_business_times_singapore",
+      "outlet": "The Business Times (Singapore)",
+      "region": "SG",
+      "feed_url": "https://www.businesstimes.com.sg/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.2,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Semiconductors/Chips"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "focus_taiwan_cna_english",
+      "outlet": "Focus Taiwan (CNA English)",
+      "region": "TW",
+      "feed_url": "https://feeds.feedburner.com/rsscna/engnews",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Semiconductors/Chips",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "taipei_times",
+      "outlet": "Taipei Times",
+      "region": "TW",
+      "feed_url": "https://www.taipeitimes.com/xml/index.rss",
+      "feed_type": "rss",
+      "bias_prior": -0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Sports (Basketball)"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "digitimes_asia",
+      "outlet": "DIGITIMES Asia",
+      "region": "TW",
+      "feed_url": "https://www.digitimes.com/rss/daily.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.05,
+      "domains": [
+        "Semiconductors/Chips",
+        "AI",
+        "Technology",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "yonhap_news_agency_english",
+      "outlet": "Yonhap News Agency English",
+      "region": "KR",
+      "feed_url": "https://en.yna.co.kr/RSS/news.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Semiconductors/Chips",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_korea_herald",
+      "outlet": "The Korea Herald",
+      "region": "KR",
+      "feed_url": "https://www.koreaherald.com/rss/newsAll",
+      "feed_type": "rss",
+      "bias_prior": 0.1,
+      "domains": [
+        "Geopolitics",
+        "Business",
+        "Technology",
+        "AI",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "south_china_morning_post",
@@ -202,7 +328,59 @@
         "Semiconductors/Chips"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "xinhua_english",
+      "outlet": "Xinhua English",
+      "region": "CN",
+      "feed_url": "https://english.news.cn/rss/worldrss.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.6,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "cgtn",
+      "outlet": "CGTN",
+      "region": "CN",
+      "feed_url": "https://www.cgtn.com/subscribe/rss/section/world.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.6,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "sixth_tone",
+      "outlet": "Sixth Tone",
+      "region": "CN",
+      "feed_url": "https://www.sixthtone.com/rss",
+      "feed_type": "rss",
+      "bias_prior": 0.2,
+      "domains": [
+        "Geopolitics",
+        "Technology",
+        "Business",
+        "Sports"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_hindu",
@@ -220,7 +398,8 @@
         "Tennis)"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_indian_express",
@@ -238,7 +417,8 @@
         "Football)"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "ndtv",
@@ -255,7 +435,8 @@
         "Sports (Cricket)"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "mint_livemint",
@@ -272,7 +453,8 @@
         "Technology"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "npr",
@@ -289,7 +471,8 @@
         "Sports"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "fox_news",
@@ -305,7 +488,8 @@
         "Sports"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "cnbc",
@@ -322,7 +506,8 @@
         "Semiconductors/Chips"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "axios",
@@ -339,7 +524,8 @@
         "Technology"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "financial_times",
@@ -356,7 +542,8 @@
         "AI"
       ],
       "paywalled": true,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": true
     },
     {
       "id": "the_wall_street_journal",
@@ -372,7 +559,8 @@
         "Technology"
       ],
       "paywalled": true,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": true
     },
     {
       "id": "bloomberg",
@@ -389,7 +577,26 @@
         "Semiconductors/Chips"
       ],
       "paywalled": true,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "bloomberg_originals",
+      "outlet": "Bloomberg Originals",
+      "region": "US",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCUMZ7gohGI9HcU9VNsr2FJQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.1,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Technology",
+        "Geopolitics"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
     },
     {
       "id": "the_economist",
@@ -406,7 +613,8 @@
         "Technology"
       ],
       "paywalled": true,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": true
     },
     {
       "id": "nikkei_asia",
@@ -423,7 +631,171 @@
         "Technology"
       ],
       "paywalled": true,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "the_economic_times",
+      "outlet": "The Economic Times",
+      "region": "IN",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCI_mwTKUhicNzFrhm33MzBQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.3,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Technology"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "tldr_news_global",
+      "outlet": "TLDR News Global",
+      "region": "GLOBAL",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC-uhvujip5deVcEtLxnW8qg",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "tldr_business",
+      "outlet": "TLDR Business",
+      "region": "GLOBAL",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCEVRlkXYhvrtfdqRNvydl3w",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.05,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Technology"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "tldr_news_eu",
+      "outlet": "TLDR News EU",
+      "region": "EU",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC-eegKVWEgBCa4OzjnK_PtA",
+      "feed_type": "youtube_rss",
+      "bias_prior": -0.05,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "tldr_news_uk",
+      "outlet": "TLDR News UK",
+      "region": "UK",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCSMqateX8OA2s1wsOR2EgJA",
+      "feed_type": "youtube_rss",
+      "bias_prior": -0.05,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "how_money_works",
+      "outlet": "How Money Works",
+      "region": "US",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCkCGANrihzExmu9QiqZpPlQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "groww",
+      "outlet": "Groww",
+      "region": "IN",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCw5TLrz3qADabwezTEcOmgQ",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.1,
+      "domains": [
+        "Macroeconomics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "stockedge",
+      "outlet": "StockEdge",
+      "region": "IN",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCmkNoDHBfKzPnXWTNoYQc7A",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Business",
+        "Markets",
+        "Macroeconomics"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "upgrad",
+      "outlet": "upGrad",
+      "region": "IN",
+      "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCO3pT4ZI8x2RVqYWxxcrZsw",
+      "feed_type": "youtube_rss",
+      "bias_prior": 0.1,
+      "domains": [
+        "Business",
+        "Technology",
+        "AI"
+      ],
+      "paywalled": true,
+      "enabled": true,
+      "topic_radar": true
+    },
+    {
+      "id": "the_athletic",
+      "outlet": "The Athletic",
+      "region": "US",
+      "feed_url": "https://theathletic.com/rss-feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Football",
+        "Basketball",
+        "F1",
+        "Tennis"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "bbc_sport_football",
@@ -437,7 +809,8 @@
         "Football"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "sky_sports_football",
@@ -451,7 +824,8 @@
         "Football"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "espn_fc",
@@ -465,7 +839,8 @@
         "Football"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_guardian_football",
@@ -479,7 +854,8 @@
         "Football"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "cbs_sports_soccer",
@@ -493,7 +869,168 @@
         "Football"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_premier_league",
+      "outlet": "BBC Sport \u2014 Premier League",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Football",
+        "Premier League"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_guardian_premier_league",
+      "outlet": "The Guardian \u2014 Premier League",
+      "region": "UK",
+      "feed_url": "https://www.theguardian.com/football/premierleague/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Football",
+        "Premier League"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_champions_league",
+      "outlet": "BBC Sport \u2014 Champions League",
+      "region": "EU",
+      "feed_url": "https://feeds.bbci.co.uk/sport/football/champions-league/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Football",
+        "Champions League"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_guardian_champions_league",
+      "outlet": "The Guardian \u2014 Champions League",
+      "region": "EU",
+      "feed_url": "https://www.theguardian.com/football/championsleague/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Football",
+        "Champions League"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_la_liga",
+      "outlet": "BBC Sport \u2014 La Liga",
+      "region": "EU",
+      "feed_url": "https://feeds.bbci.co.uk/sport/football/spanish-la-liga/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Football",
+        "La Liga"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_guardian_la_liga",
+      "outlet": "The Guardian \u2014 La Liga",
+      "region": "EU",
+      "feed_url": "https://www.theguardian.com/football/laligafootball/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Football",
+        "La Liga"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_serie_a",
+      "outlet": "BBC Sport \u2014 Serie A",
+      "region": "EU",
+      "feed_url": "https://feeds.bbci.co.uk/sport/football/italian-serie-a/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Football",
+        "Serie A"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_guardian_serie_a",
+      "outlet": "The Guardian \u2014 Serie A",
+      "region": "EU",
+      "feed_url": "https://www.theguardian.com/football/serieafootball/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Football",
+        "Serie A"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_bundesliga",
+      "outlet": "BBC Sport \u2014 Bundesliga",
+      "region": "EU",
+      "feed_url": "https://feeds.bbci.co.uk/sport/football/german-bundesliga/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Football",
+        "Bundesliga"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_guardian_bundesliga",
+      "outlet": "The Guardian \u2014 Bundesliga",
+      "region": "EU",
+      "feed_url": "https://www.theguardian.com/football/bundesligafootball/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Football",
+        "Bundesliga"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "espn_nba",
@@ -507,7 +1044,8 @@
         "Basketball"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "cbs_sports_nba",
@@ -521,7 +1059,8 @@
         "Basketball"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_guardian_nba",
@@ -535,7 +1074,8 @@
         "Basketball"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "yahoo_sports_nba",
@@ -549,7 +1089,38 @@
         "Basketball"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "formula_1_official",
+      "outlet": "Formula 1 Official",
+      "region": "UK",
+      "feed_url": "https://www.formula1.com/content/fom-website/en/latest/all.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "F1"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "autosport_formula_1",
+      "outlet": "Autosport \u2014 Formula 1",
+      "region": "UK",
+      "feed_url": "https://www.autosport.com/rss/f1/news",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "F1"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "bbc_sport_formula_1",
@@ -563,7 +1134,8 @@
         "F1"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "the_guardian_formula_one",
@@ -577,7 +1149,8 @@
         "F1"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "espncricinfo",
@@ -591,7 +1164,8 @@
         "Cricket"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "bbc_sport_cricket",
@@ -605,7 +1179,8 @@
         "Cricket"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "bbc_sport_tennis",
@@ -619,7 +1194,8 @@
         "Tennis"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
     },
     {
       "id": "espn_tennis",
@@ -633,7 +1209,536 @@
         "Tennis"
       ],
       "paywalled": false,
-      "enabled": true
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_golf",
+      "outlet": "BBC Sport \u2014 Golf",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/golf/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Golf"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "espn_golf",
+      "outlet": "ESPN \u2014 Golf",
+      "region": "US",
+      "feed_url": "https://www.espn.com/espn/rss/golf/news",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Golf"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bbc_sport_badminton",
+      "outlet": "BBC Sport \u2014 Badminton",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/badminton/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Badminton"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_guardian_badminton",
+      "outlet": "The Guardian \u2014 Badminton",
+      "region": "UK",
+      "feed_url": "https://www.theguardian.com/sport/badminton/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Badminton"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "al_jazeera_english",
+      "outlet": "Al Jazeera English",
+      "region": "ME",
+      "feed_url": "https://www.aljazeera.com/xml/rss/all.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.2,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_jerusalem_post",
+      "outlet": "The Jerusalem Post",
+      "region": "ME",
+      "feed_url": "https://rss.jpost.com/rss/rssfeedsfrontpage.aspx",
+      "feed_type": "rss",
+      "bias_prior": 0.25,
+      "domains": [
+        "Geopolitics",
+        "Technology",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "972_magazine",
+      "outlet": "+972 Magazine",
+      "region": "ME",
+      "feed_url": "https://www.972mag.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": -0.45,
+      "domains": [
+        "Geopolitics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "middle_east_eye",
+      "outlet": "Middle East Eye",
+      "region": "ME",
+      "feed_url": "https://www.middleeasteye.net/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.25,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "tehran_times",
+      "outlet": "Tehran Times",
+      "region": "ME",
+      "feed_url": "https://www.tehrantimes.com/rss",
+      "feed_type": "rss",
+      "bias_prior": 0.55,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "saudi_gazette",
+      "outlet": "Saudi Gazette",
+      "region": "ME",
+      "feed_url": "https://saudigazette.com.sa/rssFeed/74",
+      "feed_type": "rss",
+      "bias_prior": 0.35,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_national_uae",
+      "outlet": "The National (UAE)",
+      "region": "ME",
+      "feed_url": "https://www.thenationalnews.com/arc/outboundfeeds/rss/?outputType=xml",
+      "feed_type": "rss",
+      "bias_prior": 0.2,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "news_of_bahrain",
+      "outlet": "News of Bahrain",
+      "region": "ME",
+      "feed_url": "https://www.newsofbahrain.com/rss",
+      "feed_type": "rss",
+      "bias_prior": 0.25,
+      "domains": [
+        "Geopolitics",
+        "Business",
+        "Macroeconomics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "iraqi_news",
+      "outlet": "Iraqi News",
+      "region": "ME",
+      "feed_url": "https://www.iraqinews.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "trt_world",
+      "outlet": "TRT World",
+      "region": "ME",
+      "feed_url": "https://www.trtworld.com/feed/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.35,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "bianet_english",
+      "outlet": "Bianet English",
+      "region": "ME",
+      "feed_url": "https://bianet.org/rss/english",
+      "feed_type": "rss",
+      "bias_prior": -0.3,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "azernews",
+      "outlet": "AzerNews",
+      "region": "ME",
+      "feed_url": "https://www.azernews.az/rss/",
+      "feed_type": "rss",
+      "bias_prior": 0.3,
+      "domains": [
+        "Geopolitics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "khaama_press_afghanistan",
+      "outlet": "Khaama Press (Afghanistan)",
+      "region": "SA",
+      "feed_url": "https://www.khaama.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_irrawaddy_myanmar",
+      "outlet": "The Irrawaddy (Myanmar)",
+      "region": "SEA",
+      "feed_url": "https://www.irrawaddy.com/feed",
+      "feed_type": "rss",
+      "bias_prior": -0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "antara_news_english_indonesia",
+      "outlet": "ANTARA News English (Indonesia)",
+      "region": "SEA",
+      "feed_url": "https://en.antaranews.com/rss/news.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology",
+        "Sports (Badminton)"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "daily_maverick_south_africa",
+      "outlet": "Daily Maverick (South Africa)",
+      "region": "AF",
+      "feed_url": "https://www.dailymaverick.co.za/dmrss/",
+      "feed_type": "rss",
+      "bias_prior": -0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "dabanga_sudan",
+      "outlet": "Dabanga Sudan",
+      "region": "AF",
+      "feed_url": "https://www.dabangasudan.org/en/feed",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "africanews",
+      "outlet": "Africanews",
+      "region": "AF",
+      "feed_url": "https://www.africanews.com/feed/rss",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Sports (Football)"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "the_rio_times_brazil",
+      "outlet": "The Rio Times (Brazil)",
+      "region": "LATAM",
+      "feed_url": "https://www.riotimesonline.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "buenos_aires_times_argentina",
+      "outlet": "Buenos Aires Times (Argentina)",
+      "region": "LATAM",
+      "feed_url": "https://www.batimes.com.ar/feed",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "caracas_chronicles_venezuela",
+      "outlet": "Caracas Chronicles (Venezuela)",
+      "region": "LATAM",
+      "feed_url": "https://www.caracaschronicles.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "mercopress_uruguay_south_atlantic",
+      "outlet": "MercoPress (Uruguay / South Atlantic)",
+      "region": "LATAM",
+      "feed_url": "https://en.mercopress.com/rss/",
+      "feed_type": "rss",
+      "bias_prior": 0.05,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Markets"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "el_pa_s_english_spain",
+      "outlet": "EL PA\u00cdS English (Spain)",
+      "region": "EU",
+      "feed_url": "https://feeds.elpais.com/mrss-s/pages/ep/site/english.elpais.com/portada",
+      "feed_type": "rss",
+      "bias_prior": -0.2,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "daily_news_hungary",
+      "outlet": "Daily News Hungary",
+      "region": "EU",
+      "feed_url": "https://dailynewshungary.com/feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.05,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "hungary_today",
+      "outlet": "Hungary Today",
+      "region": "EU",
+      "feed_url": "https://hungarytoday.hu/feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.25,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "cbc_news_world",
+      "outlet": "CBC News \u2014 World",
+      "region": "CA",
+      "feed_url": "https://www.cbc.ca/webfeed/rss/rss-world",
+      "feed_type": "rss",
+      "bias_prior": -0.15,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "global_news_canada",
+      "outlet": "Global News Canada",
+      "region": "CA",
+      "feed_url": "https://globalnews.ca/feed/",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "abc_news_australia",
+      "outlet": "ABC News Australia",
+      "region": "AU",
+      "feed_url": "https://www.abc.net.au/news/feed/51120/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business",
+        "Technology"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
+    },
+    {
+      "id": "sbs_news_australia",
+      "outlet": "SBS News Australia",
+      "region": "AU",
+      "feed_url": "https://www.sbs.com.au/news/feed",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Geopolitics",
+        "Macroeconomics",
+        "Business"
+      ],
+      "paywalled": false,
+      "enabled": true,
+      "topic_radar": false
     }
   ]
 }
