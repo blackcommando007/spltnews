@@ -1,6 +1,7 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
+- **Phase G (Remove Mock Articles From Production & Verify Real 6-Hour RSS Ingestion):** [DONE] (2026-12-30)
 - **Phase F (Conversational Chat Redesign & High Visibility for the Debate Room):** [DONE] (2026-12-29)
 - **Phase E (Newsroom Editorial Voice, Hide Internal Technical Metadata & Wire Real Source Links):** [DONE] (2026-12-29)
 - **Phase D (Admin Manual Game Builders with Scheduled Publishing):** [DONE] (2026-12-29)
@@ -10,6 +11,11 @@
 - **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
+- **Phase G — Remove Mock Articles From Production & Verify Real 6-Hour RSS Ingestion:**
+  - Updated `web/src/lib/supabase.ts` (`fetchFeedData`, `fetchStaticStoryIds`) to query `story_id=not.like.mock_*&story_id=not.like.dryrun_*` and strictly exclude mock/seed rows whenever real articles exist in Supabase.
+  - Replaced the Phase 1 regional dry-run bucketing in `pipeline/ingest.py` with parallel RSS/trafilatura fetching, `S1`..`S5` sentence chunking with preserved `source_url` links, 7-day recency + `> 0.85` same-outlet cosine deduplication, and `all-MiniLM-L6-v2` 2+ outlet coherent event clustering (absorbing mega-event overflow so each run covers distinct stories).
+  - Hardened `pipeline/score_stage1.py`, `pipeline/generate_stage3.py`, `pipeline/nli_gate.py`, `pipeline/db_writer.py`, and `web/src/lib/auth.ts` to preserve `source_url` / `chunk_urls` inside `articles.citations` and `facets.claims`, normalize LLM word-count arithmetic, heal Markdown-bracketed `SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` secrets (`[https://...](...)`), and auto-delete `mock_*` rows on live upsert.
+  - Triggered and verified live GitHub Actions run `52670592920` (`workflow_dispatch` on `ingest.yml`): all 4 stages passed end-to-end (`{'articles': 2, 'facets': 5, 'eval_logs': 2, 'dpo_pairs': 10}` upserted in newsroom tone with 9 real source URLs, and stale `mock_*` rows cleaned from `public.articles` and `public.facets`).
 - **Phase F — Conversational Chat Redesign & High Visibility for the Debate Room:**
   - Added prominent `JoinDebateCtaBanner` (**"Join the Debate — Challenge This Story →"**) directly under the headline/visual header on `/facets/[story_id]/page.tsx` (`OpenDebateLink` + `triggerOpenDebateRoom()` smoothly scrolls to and opens `#roundtable-debate-room`), and updated feed cards on `/` (`FeedFilterBar.tsx`) to display **"Read Angles & Debate →"**.
   - Redesigned `web/src/components/RoundtableDrawer.tsx` as a WhatsApp / Instagram DM-style group chat thread: incoming left-aligned bubbles for **`Moderator`** (dark slate) and each **Stakeholder persona** (`Policy Makers`, `Students & Young Workers`, `Employers & Investors`, `Independent Auditors`, etc.) with circular avatar initials and subtle persona accents; right-aligned indigo bubbles for the user's messages; 3 one-tap conversation-starter chips on an empty chat; a compact collapsible `"Key Points Covered"` pill bar replacing the old academic argument map; and a bottom input bar (`"Reply to Moderator or challenge a point..."` + **Send** + `"X of 5 turns"` counter).
@@ -30,4 +36,4 @@
 
 ## Exact Next Steps
 - **Run `supabase/migrations/003_auth_games_admin.sql` in Supabase SQL Editor** (if not yet executed) and promote your account via `UPDATE public.profiles SET role = 'admin' WHERE email = '<your-email>';`.
-- **Push `main` to GitHub/Vercel** to deploy Phases 6, A, B, C, D, E, and F (plus the `/signup` & `/login` Supabase Auth header/URL fix), or start a fresh chat for **Phase 7 (FYP 4-Tier Ablations, Co-STORM Harness & QLoRA/DPO Scripts)**.
+- **Start a fresh chat for Phase 7 (FYP 4-Tier Ablations, Co-STORM Harness & QLoRA/DPO Scripts)** — live 6-hour RSS ingestion (`0 */6 * * *`) and Vercel production frontend are now fully active on `main`.
