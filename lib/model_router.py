@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import re
 import time
 from typing import Any, Callable, Optional
 
@@ -19,6 +20,28 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 TRANSIENT_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+
+_RETRY_DELAY_RE = re.compile(
+    r"(?:retry in|retryDelay['\"]?\s*[:=]\s*['\"]?)\s*(\d+(?:\.\d+)?)s",
+    re.IGNORECASE,
+)
+
+
+def extract_retry_after_seconds(exc: BaseException) -> Optional[float]:
+    """Parse explicit server-requested retry delay (e.g. Google AI Studio 429 'Please retry in 48.9s')."""
+    code = getattr(exc, "code", None)
+    text = str(exc)
+    if code != 429 and "RESOURCE_EXHAUSTED" not in text and "429" not in text:
+        return None
+    match = _RETRY_DELAY_RE.search(text)
+    if not match:
+        return None
+    try:
+        parsed = float(match.group(1))
+        return min(65.0, max(2.0, parsed + 1.5))
+    except ValueError:
+        return None
 
 
 def is_transient_api_error(exc: BaseException) -> bool:
@@ -42,7 +65,7 @@ class ModelRouter:
         api_key: Optional[str] = None,
         default_model: Optional[str] = None,
         *,
-        max_attempts: int = 4,
+        max_attempts: int = 5,
         base_delay: float = 2.0,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -94,7 +117,13 @@ class ModelRouter:
             except Exception as exc:
                 if attempt >= self.max_attempts or not is_transient_api_error(exc):
                     raise
-                delay = self.base_delay * (2 ** (attempt - 1)) + random.uniform(0.0, 0.5)
+                exp_delay = self.base_delay * (2 ** (attempt - 1)) + random.uniform(0.0, 0.5)
+                hinted_delay = (
+                    extract_retry_after_seconds(exc)
+                    if self._sleep_fn is time.sleep
+                    else None
+                )
+                delay = max(exp_delay, hinted_delay) if hinted_delay is not None else exp_delay
                 logger.warning(
                     "Transient Gemini API error on attempt %d/%d (%s); retrying in %.2fs...",
                     attempt,

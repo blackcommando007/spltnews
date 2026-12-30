@@ -25,9 +25,14 @@ Hard rules:
 1. Use ONLY the supplied cluster JSON. Do not add facts, numbers, dates,
    names, or context from your own knowledge.
 2. Score significance, not virality, outrage, celebrity, or your agreement
-   with any viewpoint. A routine sports transfer, product launch, or
-   single-company earnings beat is usually low significance unless the
-   supplied evidence shows structural consequences.
+   with any viewpoint. Single-source transfer gossip, minor match previews,
+   routine product updates, or single-company earnings beats are low
+   significance unless corroborated and consequential within their domain.
+   Major multi-outlet Sports developments (Premier League / Champions League,
+   NBA, Formula 1, International Cricket, Grand Slam Tennis championship or
+   standings turning points, knockout ties, confirmed major trades/signings,
+   star injuries, or league governance rulings) ARE eligible for publication
+   when corroborated by 2+ outlets.
 3. Reward: cross-region impact (EU, UK, SG, TW, KR, CN, IN, US), policy or
    institutional change, macro/market transmission, AI/chip supply-chain
    consequences, labour/education/housing effects on young people, credible
@@ -64,8 +69,10 @@ the minimum total is 1):
 - reach: 0 = one locality/group; 1 = one country or sector;
   2 = multi-country, multi-sector, or global-system relevance.
 - consequence: 0 = no material change; 1 = affects prices, rules, jobs,
-  access, or rights for a defined group; 2 = changes policy, institutions,
-  market structure, security posture, or technology trajectory.
+  access, rights, or major league/tournament standings, rosters, or
+  competition outcomes; 2 = changes policy, institutions, market structure,
+  security posture, technology trajectory, or championship/governance outcomes
+  at top-tier international level.
 - youth_structural_relevance: 0 = none; 1 = indirect (prices, platforms,
   sport/business interest); 2 = direct effect on study, first jobs,
   housing, migration, digital rights, or cost of living for 18-25s.

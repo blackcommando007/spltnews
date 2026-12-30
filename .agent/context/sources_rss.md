@@ -67,6 +67,26 @@ Ingest title, description, publish time, and video URL only. Do not fetch or rec
 
 \* Nikkei Asia is Japan-headquartered with pan-Asia coverage; `CN` here means "primary relevance to the CN/Asia chip-and-trade beat", not country of origin. If your schema requires origin country, store `region_origin=JP`, `region_coverage=CN,SG,TW,KR,IN`.
 
+## Table 3 — Dedicated Sports Open RSS outlets (15; Football/Premier League, Basketball/NBA, F1, Cricket, Tennis)
+
+| Outlet | Region | Open RSS URL (or placeholder if uncertain) | Bias Prior (-1.0 to +1.0) | Primary Domains |
+|---|---|---|---:|---|
+| BBC Sport — Football | UK | https://feeds.bbci.co.uk/sport/football/rss.xml | -0.10 | Sports, Football |
+| Sky Sports — Football | UK | https://www.skysports.com/rss/11095 | +0.05 | Sports, Football |
+| ESPN FC | US | https://www.espn.com/espn/rss/soccer/news | 0.00 | Sports, Football |
+| The Guardian — Football | UK | https://www.theguardian.com/football/rss | -0.35 | Sports, Football |
+| CBS Sports — Soccer | US | https://www.cbssports.com/rss/headlines/soccer/ | 0.00 | Sports, Football |
+| ESPN — NBA | US | https://www.espn.com/espn/rss/nba/news | 0.00 | Sports, Basketball |
+| CBS Sports — NBA | US | https://www.cbssports.com/rss/headlines/nba/ | 0.00 | Sports, Basketball |
+| The Guardian — NBA | UK | https://www.theguardian.com/sport/nba/rss | -0.35 | Sports, Basketball |
+| Yahoo Sports — NBA | US | https://sports.yahoo.com/nba/rss.xml | 0.00 | Sports, Basketball |
+| BBC Sport — Formula 1 | UK | https://feeds.bbci.co.uk/sport/formula1/rss.xml | -0.10 | Sports, F1 |
+| The Guardian — Formula One | UK | https://www.theguardian.com/sport/formulaone/rss | -0.35 | Sports, F1 |
+| ESPNcricinfo | IN | https://www.espncricinfo.com/rss/content/story/feeds/0.xml | 0.00 | Sports, Cricket |
+| BBC Sport — Cricket | UK | https://feeds.bbci.co.uk/sport/cricket/rss.xml | -0.10 | Sports, Cricket |
+| BBC Sport — Tennis | UK | https://feeds.bbci.co.uk/sport/tennis/rss.xml | -0.10 | Sports, Tennis |
+| ESPN — Tennis | US | https://www.espn.com/espn/rss/tennis/news | 0.00 | Sports, Tennis |
+
 ## Implementation notes
 
 - Suggested source record: `{id, outlet, region, feed_url, feed_type: "rss"|"youtube_rss", bias_prior, domains[], paywalled: bool, enabled: bool, last_ok_at, consecutive_failures}`.

@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-27T13:34:26.126396+00:00",
+  "generated_at": "2026-12-30T05:59:49.114790+00:00",
   "dry_run": true,
   "parse_only": true,
   "min_word_count_open_rss": 250,
   "registry_summary": {
-    "total_sources": 38,
-    "enabled_sources": 23,
+    "total_sources": 53,
+    "enabled_sources": 38,
     "skipped_todo_verify": 15,
     "skipped_ids": [
       "today",
@@ -27,10 +27,12 @@
   },
   "ingest_stats": {
     "fetched": 0,
+    "stale_dropped": 0,
     "duplicates_dropped": 0,
     "stubs_dropped": 0,
     "kept": 0
   },
+  "cluster_count": 0,
   "errors": [],
   "candidate_clusters": [],
   "enabled_registry_preview": [
@@ -421,6 +423,216 @@
         "Technology"
       ],
       "paywalled": true,
+      "enabled": true
+    },
+    {
+      "id": "bbc_sport_football",
+      "outlet": "BBC Sport \u2014 Football",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/football/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Football"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "sky_sports_football",
+      "outlet": "Sky Sports \u2014 Football",
+      "region": "UK",
+      "feed_url": "https://www.skysports.com/rss/11095",
+      "feed_type": "rss",
+      "bias_prior": 0.05,
+      "domains": [
+        "Sports",
+        "Football"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "espn_fc",
+      "outlet": "ESPN FC",
+      "region": "US",
+      "feed_url": "https://www.espn.com/espn/rss/soccer/news",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Football"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_guardian_football",
+      "outlet": "The Guardian \u2014 Football",
+      "region": "UK",
+      "feed_url": "https://www.theguardian.com/football/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Football"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "cbs_sports_soccer",
+      "outlet": "CBS Sports \u2014 Soccer",
+      "region": "US",
+      "feed_url": "https://www.cbssports.com/rss/headlines/soccer/",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Football"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "espn_nba",
+      "outlet": "ESPN \u2014 NBA",
+      "region": "US",
+      "feed_url": "https://www.espn.com/espn/rss/nba/news",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Basketball"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "cbs_sports_nba",
+      "outlet": "CBS Sports \u2014 NBA",
+      "region": "US",
+      "feed_url": "https://www.cbssports.com/rss/headlines/nba/",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Basketball"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_guardian_nba",
+      "outlet": "The Guardian \u2014 NBA",
+      "region": "UK",
+      "feed_url": "https://www.theguardian.com/sport/nba/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "Basketball"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "yahoo_sports_nba",
+      "outlet": "Yahoo Sports \u2014 NBA",
+      "region": "US",
+      "feed_url": "https://sports.yahoo.com/nba/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Basketball"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "bbc_sport_formula_1",
+      "outlet": "BBC Sport \u2014 Formula 1",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/formula1/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "F1"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "the_guardian_formula_one",
+      "outlet": "The Guardian \u2014 Formula One",
+      "region": "UK",
+      "feed_url": "https://www.theguardian.com/sport/formulaone/rss",
+      "feed_type": "rss",
+      "bias_prior": -0.35,
+      "domains": [
+        "Sports",
+        "F1"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "espncricinfo",
+      "outlet": "ESPNcricinfo",
+      "region": "IN",
+      "feed_url": "https://www.espncricinfo.com/rss/content/story/feeds/0.xml",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Cricket"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "bbc_sport_cricket",
+      "outlet": "BBC Sport \u2014 Cricket",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/cricket/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Cricket"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "bbc_sport_tennis",
+      "outlet": "BBC Sport \u2014 Tennis",
+      "region": "UK",
+      "feed_url": "https://feeds.bbci.co.uk/sport/tennis/rss.xml",
+      "feed_type": "rss",
+      "bias_prior": -0.1,
+      "domains": [
+        "Sports",
+        "Tennis"
+      ],
+      "paywalled": false,
+      "enabled": true
+    },
+    {
+      "id": "espn_tennis",
+      "outlet": "ESPN \u2014 Tennis",
+      "region": "US",
+      "feed_url": "https://www.espn.com/espn/rss/tennis/news",
+      "feed_type": "rss",
+      "bias_prior": 0.0,
+      "domains": [
+        "Sports",
+        "Tennis"
+      ],
+      "paywalled": false,
       "enabled": true
     }
   ]

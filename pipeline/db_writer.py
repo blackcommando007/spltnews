@@ -458,6 +458,16 @@ def write_to_supabase(
         except Exception:
             mock_cleaned = False
 
+    vercel_hook = normalize_supabase_url(os.getenv("VERCEL_DEPLOY_HOOK_URL"))
+    vercel_triggered = False
+    if has_real_articles and vercel_hook.startswith("https://"):
+        try:
+            hook_req = urlrequest.Request(vercel_hook, data=b"", method="POST")
+            with urlrequest.urlopen(hook_req, timeout=10):
+                vercel_triggered = True
+        except Exception:
+            vercel_triggered = False
+
     return {
         "mode": "upserted",
         "counts": counts,
@@ -465,6 +475,7 @@ def write_to_supabase(
         "story_ids": list(story_to_article_id.keys()),
         "headlines": [r["headline"] for r in records["articles"]],
         "mock_rows_cleaned": mock_cleaned,
+        "vercel_hook_triggered": vercel_triggered,
     }
 
 

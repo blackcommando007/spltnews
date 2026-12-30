@@ -302,3 +302,81 @@ def test_event_clustering_and_citation_source_url_preservation() -> None:
         == "https://zmwijpgrnbvpvsfvbths.supabase.co"
     )
     assert normalize_supabase_key("`sb_secret_abc123`") == "sb_secret_abc123"
+
+
+def test_sports_lane_registry_domain_balanced_slots_and_drop_logging() -> None:
+    from lib.model_router import extract_retry_after_seconds
+    from pipeline.generate_stage3 import (
+        format_concise_drop_reason,
+        select_stage3_publish_queue,
+    )
+    from pipeline.ingest import classify_cluster_lane, parse_sources_registry
+
+    sources = parse_sources_registry()
+    enabled = [s for s in sources if s.enabled]
+    sports_enabled = [
+        s
+        for s in enabled
+        if "Sports" in s.domains and len(s.domains) <= 2
+    ]
+    # Confirm dedicated Football/PL, NBA, F1, Cricket, and Tennis feeds are active
+    assert len(enabled) >= 38
+    assert len(sports_enabled) >= 12
+    sport_domains = {d for s in sports_enabled for d in s.domains}
+    assert {"Football", "Basketball", "F1", "Cricket", "Tennis"} <= sport_domains
+
+    # 5 geopolitics clusters (including 1 duplicate Cuba angle) + 1 Tech + 2 Sports (NBA + PL)
+    clusters_by_id = {
+        "geo_1": {"headline_candidates": ["UN Security Council debates US strikes on Cuba"]},
+        "geo_1_dup": {"headline_candidates": ["Emergency UN Security Council session over US Cuba strikes"]},
+        "geo_2": {"headline_candidates": ["EU ministers review Eastern border defense treaty"]},
+        "geo_3": {"headline_candidates": ["G7 foreign ministers meet on Red Sea shipping lanes"]},
+        "geo_4": {"headline_candidates": ["NATO summit addresses Arctic security posture"]},
+        "tech_1": {
+            "lane": "tech",
+            "headline_candidates": ["TSMC accelerates 2nm semiconductor wafer production"],
+        },
+        "nba_1": {
+            "lane": "sports",
+            "headline_candidates": ["Celtics edge Lakers in overtime NBA playoff thriller"],
+        },
+        "pl_1": {
+            "lane": "sports",
+            "headline_candidates": ["Arsenal beat Liverpool to tighten Premier League title race"],
+        },
+    }
+    publish_results = [
+        {"cluster_id": "geo_1", "significance_score": 10, "primary_domains": ["Geopolitics"]},
+        {"cluster_id": "geo_1_dup", "significance_score": 9, "primary_domains": ["Geopolitics"]},
+        {"cluster_id": "geo_2", "significance_score": 9, "primary_domains": ["Geopolitics"]},
+        {"cluster_id": "geo_3", "significance_score": 9, "primary_domains": ["Geopolitics"]},
+        {"cluster_id": "geo_4", "significance_score": 9, "primary_domains": ["Geopolitics"]},
+        {"cluster_id": "tech_1", "significance_score": 8, "primary_domains": ["Technology", "Chips"]},
+        {"cluster_id": "nba_1", "significance_score": 7, "primary_domains": ["Sports", "Basketball"]},
+        {"cluster_id": "pl_1", "significance_score": 7, "primary_domains": ["Sports", "Football"]},
+    ]
+
+    # Even with a tight cap of 5, reserved slots protect NBA + PL + Tech from higher-scoring Geopolitics
+    selected, dropped = select_stage3_publish_queue(
+        publish_results, clusters_by_id, max_stories=5
+    )
+    selected_ids = {r["cluster_id"] for r in selected}
+    assert {"nba_1", "pl_1", "tech_1"} <= selected_ids
+    assert len(selected) + len(dropped) == len(publish_results)
+    drop_reasons = {d["cluster_id"]: d["reason"] for d in dropped}
+    assert drop_reasons["geo_1_dup"] == "duplicate_topic"
+    assert any(reason == "per_run_cap" for reason in drop_reasons.values())
+
+    assert (
+        classify_cluster_lane([], ["Lakers trade reshapes Western Conference NBA playoffs"])
+        == "sports"
+    )
+    code, detail = format_concise_drop_reason(
+        ValueError("nli_gate_zero_facets: 0/3 facets retained >=2 NLI-entailed claims.")
+    )
+    assert code == "nli_gate_zero_facets" and "0/3 facets" in detail
+
+    delay = extract_retry_after_seconds(
+        RuntimeError("429 RESOURCE_EXHAUSTED: limit 15. Please retry in 48.95s.")
+    )
+    assert delay is not None and 49.0 <= delay <= 52.0

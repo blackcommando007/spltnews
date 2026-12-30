@@ -30,7 +30,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 logger = logging.getLogger(__name__)
-MAX_LIVE_STORIES_PER_RUN = 4
+MAX_LIVE_STORIES_PER_RUN = 8
+STAGE3_LANE_QUOTAS: dict[str, int] = {
+    "sports": 2,
+    "tech": 2,
+    "markets": 2,
+    "geopolitics": 2,
+}
 VALID_GEN_Z_MECHANISMS = frozenset(
     {
         "education",
@@ -55,6 +61,10 @@ from pipeline.bias_calibration import (  # noqa: E402
     RebalanceResult,
     assess_cluster,
     rebalance_cluster,
+)
+from pipeline.ingest import (  # noqa: E402
+    classify_cluster_lane,
+    select_domain_balanced_entries,
 )
 from pipeline.models import (  # noqa: E402
     NLI_MAX_ATTEMPTS,
@@ -612,7 +622,15 @@ def verify_and_filter_facets(
             passed_claim = False
             last_verdict: NLIVerdict | None = None
 
-            for attempt in range(1, NLI_MAX_ATTEMPTS + 1):
+            # In live runs, once a Facet already has >= 2 verified claims, avoid
+            # burning extra LLM quota regenerating optional 3rd/4th claims.
+            max_attempts_for_claim = (
+                1
+                if (not nli_gate.mock_mode and len(kept_claims) >= 2)
+                else NLI_MAX_ATTEMPTS
+            )
+
+            for attempt in range(1, max_attempts_for_claim + 1):
                 verdict = nli_gate.verify(
                     claim_id=claim["claim_id"],
                     claim_text=claim_text,
@@ -631,7 +649,7 @@ def verify_and_filter_facets(
                     passed_claim = True
                     break
 
-                if attempt < NLI_MAX_ATTEMPTS and regenerate_claim_fn is not None:
+                if attempt < max_attempts_for_claim and regenerate_claim_fn is not None:
                     claim_text = regenerate_claim_fn(claim, verdict, chunk_texts)
 
             if not passed_claim and last_verdict is not None:
@@ -664,6 +682,12 @@ def verify_and_filter_facets(
     payload["facets"] = kept_facets
     payload["coverage_gaps"] = coverage_gaps
 
+    if not kept_facets:
+        raise ValueError(
+            f"nli_gate_zero_facets: 0/{len(raw_facet_payload.get('facets', []))} facets retained >=2 NLI-entailed claims "
+            f"({len(rejected_logs)} claim(s) failed DeBERTa-v3 NLI)."
+        )
+
     breakdown = FacetBreakdown.model_validate(payload)
     validate_facet_citations(breakdown, allowed_chunk_ids)
     return breakdown, rejected_logs, all_verdicts
@@ -682,17 +706,131 @@ def _regenerate_claim_with_router(
     )
     prompt = (
         "Rewrite this single claim in crisp, formal newsroom prose (Reuters / "
-        "Financial Times style) so it is strictly entailed by the cited chunks "
-        "below without adding any new facts, numbers, or interpretations. Never "
+        "Financial Times style) so it is directly and literally entailed by the "
+        "cited excerpt below without adding any new facts, numbers, or causal "
+        "leaps. Closely paraphrase the explicit statement in the excerpt. Never "
         "include bracketed chunk IDs or mention 'chunks' or 'NLI'. Return only "
-        "the rewritten sentence.\n\n"
+        "the single rewritten sentence.\n\n"
         f"Previous claim: {claim['claim_text']}\n"
         f"Failed NLI verdict: entailment={failed_verdict.entailment:.3f}, "
         f"contradiction={failed_verdict.contradiction:.3f} "
         f"(attempt {failed_verdict.attempt}/{NLI_MAX_ATTEMPTS})\n"
-        f"Cited chunks:\n{premise}"
+        f"Cited excerpt:\n{premise}"
     )
-    return get_router().generate(prompt, temperature=0.0).strip()
+    rewritten = get_router().generate(prompt, temperature=0.0).strip()
+    rewritten = rewritten.splitlines()[0].strip().strip("\"'")
+    return rewritten or str(claim["claim_text"])
+
+
+def format_concise_drop_reason(exc: BaseException) -> tuple[str, str]:
+    """Classify an exception into (reason_code, concise_single_line_detail)."""
+    msg = re.sub(r"\s+", " ", str(exc)).strip()
+    if msg.startswith("nli_gate_zero_facets:"):
+        return "nli_gate_zero_facets", msg.split(":", 1)[1].strip()[:140]
+    if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+        return "gemini_rate_limit_429", "Gemini 429 rate-limit quota exhausted after backoff retries."
+    if "503" in msg or "UNAVAILABLE" in msg:
+        return "gemini_overloaded_503", "Gemini 503 high-demand overload persisted after backoff retries."
+    if "ValidationError" in type(exc).__name__ or "validation error" in msg.lower():
+        first_line = msg.split(" [type=", 1)[0]
+        return "schema_validation", first_line[:140]
+    return type(exc).__name__, msg[:140]
+
+
+def select_stage3_publish_queue(
+    all_publish_results: list[dict[str, Any]],
+    clusters_by_id: Mapping[str, dict[str, Any]],
+    *,
+    max_stories: int = MAX_LIVE_STORIES_PER_RUN,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Deduplicate overlapping breaking-news sub-clusters, allocate domain-balanced slots, and log every drop."""
+    dropped: list[dict[str, str]] = []
+    unique_candidates: list[tuple[str, dict[str, Any]]] = []
+    seen_topics: list[tuple[str, set[str]]] = []
+
+    sorted_candidates = sorted(
+        all_publish_results,
+        key=lambda r: int(r.get("significance_score", 0)),
+        reverse=True,
+    )
+
+    for cand_res in sorted_candidates:
+        cid = str(cand_res["cluster_id"])
+        cand_cluster = clusters_by_id.get(cid, {})
+        cand_text = " ".join(cand_cluster.get("headline_candidates", [])[:3])
+        cand_tokens = {
+            w
+            for w in re.findall(r"[a-z0-9]{4,}", cand_text.lower())
+            if w
+            not in {
+                "after",
+                "amid",
+                "says",
+                "said",
+                "over",
+                "with",
+                "from",
+                "that",
+                "this",
+                "news",
+                "report",
+                "reports",
+            }
+        }
+        matched_parent: str | None = None
+        for parent_id, prev_tokens in seen_topics:
+            if (
+                cand_tokens
+                and prev_tokens
+                and len(cand_tokens & prev_tokens)
+                / max(1, min(len(cand_tokens), len(prev_tokens)))
+                >= 0.48
+            ):
+                matched_parent = parent_id
+                break
+
+        if matched_parent is not None:
+            dropped.append(
+                {
+                    "cluster_id": cid,
+                    "reason": "duplicate_topic",
+                    "detail": f"Overlaps higher-ranked publish cluster {matched_parent}.",
+                }
+            )
+            continue
+
+        if cand_tokens:
+            seen_topics.append((cid, cand_tokens))
+
+        lane = str(
+            cand_cluster.get("lane")
+            or classify_cluster_lane(
+                cand_cluster.get("items", []),
+                cand_cluster.get("headline_candidates"),
+                cand_res.get("primary_domains"),
+            )
+        )
+        unique_candidates.append((lane, cand_res))
+
+    selected = select_domain_balanced_entries(
+        unique_candidates,
+        quotas=STAGE3_LANE_QUOTAS,
+        max_total=max_stories,
+    )
+    selected_ids = {str(r["cluster_id"]) for r in selected}
+
+    for lane, cand_res in unique_candidates:
+        cid = str(cand_res["cluster_id"])
+        if cid not in selected_ids:
+            dropped.append(
+                {
+                    "cluster_id": cid,
+                    "reason": "per_run_cap",
+                    "detail": f"Exceeded max_stories={max_stories} after domain-balanced slot allocation (lane={lane}).",
+                }
+            )
+
+    return selected, dropped
 
 
 def run_stage3(
@@ -702,6 +840,7 @@ def run_stage3(
     output_path: Path = OUTPUT_PATH,
     dry_run: bool = False,
     mock_nli: bool = False,
+    max_stories: int = MAX_LIVE_STORIES_PER_RUN,
 ) -> dict[str, Any]:
     start = time.perf_counter()
     (briefing_sys, briefing_user), (facet_sys, facet_user) = load_stage3_prompts()
@@ -716,46 +855,31 @@ def run_stage3(
         c["cluster_id"]: c for c in clusters_data.get("candidate_clusters", [])
     }
 
-    publish_results = sorted(
-        [
-            r
-            for r in stage1_data.get("results", [])
-            if r.get("coherent")
-            and r.get("significance_score", 0) >= 7
-            and r.get("decision") == "publish"
-        ],
-        key=lambda r: int(r.get("significance_score", 0)),
-        reverse=True,
-    )
+    all_publish_results = [
+        r
+        for r in stage1_data.get("results", [])
+        if r.get("coherent")
+        and r.get("significance_score", 0) >= 7
+        and r.get("decision") == "publish"
+    ]
+    skipped_stories: list[dict[str, str]] = []
     if not dry_run:
-        deduped_publish: list[dict[str, Any]] = []
-        seen_topic_tokens: list[set[str]] = []
-        for cand_res in publish_results:
-            cand_cluster = clusters_by_id.get(cand_res["cluster_id"], {})
-            cand_text = " ".join(cand_cluster.get("headline_candidates", [])[:3])
-            cand_tokens = {
-                w
-                for w in re.findall(r"[a-z0-9]{4,}", cand_text.lower())
-                if w not in {"after", "amid", "says", "said", "over", "with", "from", "that", "this", "news"}
-            }
-            is_same_topic = any(
-                len(cand_tokens & prev) / max(1, min(len(cand_tokens), len(prev))) >= 0.45
-                for prev in seen_topic_tokens
-                if cand_tokens and prev
-            )
-            if is_same_topic:
-                continue
-            if cand_tokens:
-                seen_topic_tokens.append(cand_tokens)
-            deduped_publish.append(cand_res)
-            if len(deduped_publish) >= MAX_LIVE_STORIES_PER_RUN:
-                break
-        publish_results = deduped_publish
+        publish_results, pre_dropped = select_stage3_publish_queue(
+            all_publish_results,
+            clusters_by_id,
+            max_stories=max_stories,
+        )
+        skipped_stories.extend(pre_dropped)
+    else:
+        publish_results = sorted(
+            all_publish_results,
+            key=lambda r: int(r.get("significance_score", 0)),
+            reverse=True,
+        )
 
     nli_gate = NLIGate(mock_mode=(mock_nli or dry_run))
     stories_output: list[dict[str, Any]] = []
     all_rejected: list[dict[str, Any]] = []
-    skipped_stories: list[dict[str, str]] = []
 
     for res in publish_results:
         cluster_id = res["cluster_id"]
@@ -891,14 +1015,28 @@ def run_stage3(
                 briefing.headline,
             )
         except Exception as exc:
-            logger.warning("Skipping Stage 3 story for cluster %s: %s", cluster_id, exc)
-            skipped_stories.append({"cluster_id": cluster_id, "error": str(exc)})
+            reason_code, concise_detail = format_concise_drop_reason(exc)
+            logger.warning(
+                "Dropped Stage 3 cluster %s (%s): %s",
+                cluster_id,
+                reason_code,
+                concise_detail,
+            )
+            skipped_stories.append(
+                {
+                    "cluster_id": cluster_id,
+                    "reason": reason_code,
+                    "detail": concise_detail,
+                    "error": f"{reason_code}: {concise_detail}",
+                }
+            )
 
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "dry_run": dry_run,
         "mock_nli": nli_gate.mock_mode,
         "total_latency_ms": round((time.perf_counter() - start) * 1000, 2),
+        "publish_ready_input_count": len(all_publish_results),
         "story_count": len(stories_output),
         "skipped_story_count": len(skipped_stories),
         "rejected_claim_count": len(all_rejected),
@@ -928,6 +1066,12 @@ def main() -> None:
         action="store_true",
         help="Use deterministic mock NLI scorer instead of downloading DeBERTa-v3",
     )
+    parser.add_argument(
+        "--max-stories",
+        type=int,
+        default=MAX_LIVE_STORIES_PER_RUN,
+        help="Max domain-balanced stories to synthesize per run (default: 8)",
+    )
     args = parser.parse_args()
 
     result = run_stage3(
@@ -936,6 +1080,7 @@ def main() -> None:
         output_path=args.output,
         dry_run=args.dry_run,
         mock_nli=args.mock_nli,
+        max_stories=args.max_stories,
     )
     for st in result.get("stories", []):
         b = st["briefing"]
@@ -945,10 +1090,12 @@ def main() -> None:
             f"  [verified] {b['story_id']} ({b['word_count_total']}w, {f_count} facets, {s_count} source URLs): {b['headline']}"
         )
     for sk in result.get("skipped_stories", []):
-        print(f"  [skipped] {sk['cluster_id']}: {sk['error'][:120]}")
+        reason = sk.get("reason", "dropped")
+        detail = sk.get("detail") or sk.get("error", "")
+        print(f"  [dropped] {sk['cluster_id']} (reason={reason}): {detail[:130]}")
     print(
-        f"Stage 3 generated {result['story_count']} story(ies) "
-        f"(dry_run={result['dry_run']}, rejected_claims={result['rejected_claim_count']}) "
+        f"Stage 3 summary: {result['story_count']}/{result['publish_ready_input_count']} publish-ready cluster(s) verified, "
+        f"{result['skipped_story_count']} dropped (dry_run={result['dry_run']}, rejected_claims={result['rejected_claim_count']}) "
         f"-> {args.output}"
     )
 

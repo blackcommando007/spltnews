@@ -1,6 +1,7 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
+- **Phase G.1 (Domain-Balanced Sports/Tech/Macro Slots, 8-Story Cap, 1-Line Drop Telemetry & Off-Peak `:17` Cron):** [DONE] (2026-12-30)
 - **Phase G (Remove Mock Articles From Production & Verify Real 6-Hour RSS Ingestion):** [DONE] (2026-12-30)
 - **Phase F (Conversational Chat Redesign & High Visibility for the Debate Room):** [DONE] (2026-12-29)
 - **Phase E (Newsroom Editorial Voice, Hide Internal Technical Metadata & Wire Real Source Links):** [DONE] (2026-12-29)
@@ -11,6 +12,10 @@
 - **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
+- **Phase G.1 — Domain-Balanced Sports Lane, 8-Story Stage 3 Cap, Explicit Drop Logging & `:17` Cron:**
+  - Added 15 verified dedicated Sports Open RSS feeds in `.agent/context/sources_rss.md` (Table 3: BBC Sport Football, Sky Sports Football, ESPN FC, The Guardian Football, CBS Sports Soccer; ESPN NBA, CBS Sports NBA, The Guardian NBA, Yahoo Sports NBA; BBC/Guardian F1; ESPNcricinfo + BBC Cricket; BBC + ESPN Tennis -> `38` total enabled feeds) and calibrated Stage 1 rubric scoring for corroborated multi-outlet sports events.
+  - Reserved domain-balanced slots across `sports`, `tech`, `markets`, and `geopolitics` in `pipeline/ingest.py` (`MAX_CANDIDATE_CLUSTERS = 14`), `pipeline/score_stage1.py`, and `pipeline/generate_stage3.py` (`MAX_LIVE_STORIES_PER_RUN = 8`), logged a concise 1-line `[dropped]` reason for every unchosen/failed publish-ready cluster, and parsed `429` `retryDelay` hints in `lib/model_router.py`.
+  - Shifted `.github/workflows/ingest.yml` cron to `"17 */6 * * *"` and removed manual `Cache-Control` overrides on data-backed routes in `web/next.config.ts` (`dynamicParams = true` on `/facets/[story_id]`) so Vercel's native 6-hour ISR refreshes Supabase stories reliably.
 - **Phase G — Remove Mock Articles From Production & Verify Real 6-Hour RSS Ingestion:**
   - Updated `web/src/lib/supabase.ts` (`fetchFeedData`, `fetchStaticStoryIds`) to query `story_id=not.like.mock_*&story_id=not.like.dryrun_*` and strictly exclude mock/seed rows whenever real articles exist in Supabase.
   - Replaced the Phase 1 regional dry-run bucketing in `pipeline/ingest.py` with parallel RSS/trafilatura fetching, `S1`..`S5` sentence chunking with preserved `source_url` links, 7-day recency + `> 0.85` same-outlet cosine deduplication, and `all-MiniLM-L6-v2` 2+ outlet coherent event clustering (absorbing mega-event overflow so each run covers distinct stories).

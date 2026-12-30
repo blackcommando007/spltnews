@@ -45,8 +45,130 @@ SAME_OUTLET_DEDUP_COSINE = 0.85
 EVENT_CLUSTER_SEED_COSINE = 0.50
 EVENT_CLUSTER_MEAN_COSINE = 0.47
 MAX_ITEMS_PER_CLUSTER = 6
-MAX_CANDIDATE_CLUSTERS = 8
+MAX_CANDIDATE_CLUSTERS = 14
+LANE_CANDIDATE_QUOTAS: dict[str, int] = {
+    "geopolitics": 4,
+    "tech": 3,
+    "markets": 3,
+    "sports": 3,
+}
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+_SPORTS_SUBDOMAINS = frozenset(
+    {"sports", "football", "basketball", "f1", "cricket", "tennis"}
+)
+_SPORTS_KEYWORDS = frozenset(
+    {
+        "nba",
+        "lakers",
+        "celtics",
+        "warriors",
+        "knicks",
+        "bucks",
+        "nuggets",
+        "thunder",
+        "cavaliers",
+        "mavericks",
+        "playoffs",
+        "premier league",
+        "champions league",
+        "arsenal",
+        "liverpool",
+        "manchester",
+        "chelsea",
+        "tottenham",
+        "barcelona",
+        "real madrid",
+        "bayern",
+        "fifa",
+        "uefa",
+        "striker",
+        "midfielder",
+        "goalkeeper",
+        "manager",
+        "formula 1",
+        "formula one",
+        "grand prix",
+        "verstappen",
+        "hamilton",
+        "ferrari",
+        "mclaren",
+        "red bull",
+        "mercedes",
+        "paddock",
+        "cricket",
+        "wicket",
+        "innings",
+        "ipl",
+        "bcci",
+        "test series",
+        "tennis",
+        "wimbledon",
+        "roland garros",
+        "australian open",
+        "us open",
+        "grand slam",
+        "djokovic",
+        "alcaraz",
+        "sinner",
+        "swiatek",
+        "sabalenka",
+    }
+)
+_TECH_KEYWORDS = frozenset(
+    {
+        "artificial intelligence",
+        "openai",
+        "gemini",
+        "anthropic",
+        "llm",
+        "nvidia",
+        "tsmc",
+        "asml",
+        "semiconductor",
+        "semiconductors",
+        "chip",
+        "chips",
+        "lithography",
+        "cyber",
+        "cybersecurity",
+        "breach",
+        "malware",
+        "ransomware",
+        "cloud",
+        "quantum",
+        "robotics",
+        "software",
+        "apple",
+        "microsoft",
+        "google",
+        "meta",
+    }
+)
+_MARKETS_KEYWORDS = frozenset(
+    {
+        "inflation",
+        "interest rate",
+        "central bank",
+        "federal reserve",
+        "stocks",
+        "equities",
+        "treasury",
+        "yields",
+        "tariff",
+        "tariffs",
+        "gdp",
+        "recession",
+        "earnings",
+        "ipo",
+        "merger",
+        "acquisition",
+        "currency",
+        "bond",
+        "bonds",
+        "trade deficit",
+    }
+)
 
 USER_AGENT = "SPLTNEWS-Ingest/1.0 (NTU FYP; multi-perspective news research; polite RSS reader)"
 TRACKING_PARAMS = frozenset(
@@ -230,14 +352,14 @@ def is_within_recency_window(raw_published: str, now_utc: datetime) -> bool:
 
 
 def parse_sources_registry(md_path: Path = SOURCES_MD_PATH) -> list[SourceRecord]:
-    """Parse Table 1 (Open RSS) and Table 2 (YouTube RSS) from sources_rss.md."""
+    """Parse Table 1 (Open RSS), Table 2 (YouTube RSS), and Table 3 (Sports Open RSS) from sources_rss.md."""
     text = md_path.read_text(encoding="utf-8")
     sources: list[SourceRecord] = []
     section: str | None = None
 
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith("## Table 1"):
+        if stripped.startswith("## Table 1") or stripped.startswith("## Table 3"):
             section = "rss"
             continue
         if stripped.startswith("## Table 2"):
@@ -545,6 +667,118 @@ def deduplicate_near_identical_items(
     return kept_indices, dropped
 
 
+def is_dedicated_sports_item(item: dict[str, Any]) -> bool:
+    """True when an item comes from a dedicated Sports RSS feed (e.g. ESPN NBA, BBC Sport Football)."""
+    raw_domains = [
+        re.sub(r"\(.*?\)", "", str(d)).strip().lower()
+        for d in item.get("domains", [])
+        if str(d).strip()
+    ]
+    return bool(raw_domains) and all(d in _SPORTS_SUBDOMAINS for d in raw_domains)
+
+
+def classify_cluster_lane(
+    items: list[dict[str, Any]],
+    headline_candidates: list[str] | None = None,
+    primary_domains: list[str] | None = None,
+) -> str:
+    """Classify a cluster into one of four balanced editorial lanes: sports, tech, markets, geopolitics."""
+    if primary_domains:
+        lowered = [d.strip().lower() for d in primary_domains if d.strip()]
+        if any(d in _SPORTS_SUBDOMAINS for d in lowered):
+            return "sports"
+        if any(d in {"ai", "technology", "tech", "semiconductors/chips", "chips", "semiconductors", "cybersecurity"} for d in lowered):
+            return "tech"
+        if any(d in {"markets", "business", "macroeconomics", "macro"} for d in lowered) and "geopolitics" not in lowered:
+            return "markets"
+
+    if items:
+        sports_items = sum(1 for it in items if is_dedicated_sports_item(it))
+        if sports_items * 2 >= len(items):
+            return "sports"
+
+    text = " ".join(
+        headline_candidates
+        if headline_candidates
+        else [f"{it.get('title', '')} {str(it.get('summary', ''))[:140]}" for it in items]
+    ).lower()
+
+    def _hits(keywords: frozenset[str]) -> int:
+        return sum(
+            1
+            for kw in keywords
+            if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text)
+        )
+
+    s_hits = _hits(_SPORTS_KEYWORDS)
+    t_hits = _hits(_TECH_KEYWORDS)
+    m_hits = _hits(_MARKETS_KEYWORDS)
+
+    if s_hits >= 2 and s_hits >= t_hits and s_hits >= m_hits:
+        return "sports"
+    if t_hits >= 2 and t_hits >= m_hits:
+        return "tech"
+    if m_hits >= 2:
+        return "markets"
+    return "geopolitics"
+
+
+def derive_cluster_domains(items: list[dict[str, Any]], lane: str) -> list[str]:
+    """Derive clean domains so general outlets' multi-beat feed tags don't mislabel non-sports stories as Sports."""
+    if lane == "sports":
+        sub_domains: list[str] = ["Sports"]
+        for it in items:
+            if is_dedicated_sports_item(it):
+                for d in it.get("domains", []):
+                    clean_d = str(d).strip()
+                    if clean_d and clean_d not in sub_domains:
+                        sub_domains.append(clean_d)
+        return sub_domains
+
+    collected: list[str] = []
+    for it in items:
+        for d in it.get("domains", []):
+            clean_d = re.sub(r"\s*\(.*?\)", "", str(d)).strip()
+            if not clean_d or clean_d.lower() in _SPORTS_SUBDOMAINS:
+                continue
+            if clean_d not in collected:
+                collected.append(clean_d)
+    return collected or ["Geopolitics"]
+
+
+def select_domain_balanced_entries(
+    ranked_entries: list[tuple[str, Any]],
+    *,
+    quotas: dict[str, int],
+    max_total: int,
+) -> list[Any]:
+    """Reserve per-lane minimum slots first, then fill remaining capacity by overall rank."""
+    selected: list[Any] = []
+    selected_idx: set[int] = set()
+    lane_Order = ("sports", "tech", "markets", "geopolitics")
+
+    for lane in lane_Order:
+        quota = quotas.get(lane, 0)
+        taken = 0
+        for idx, (entry_lane, payload) in enumerate(ranked_entries):
+            if taken >= quota or len(selected) >= max_total:
+                break
+            if idx in selected_idx or entry_lane != lane:
+                continue
+            selected.append(payload)
+            selected_idx.add(idx)
+            taken += 1
+
+    for idx, (_entry_lane, payload) in enumerate(ranked_entries):
+        if len(selected) >= max_total:
+            break
+        if idx not in selected_idx:
+            selected.append(payload)
+            selected_idx.add(idx)
+
+    return selected
+
+
 def build_candidate_clusters(
     items: list[dict[str, Any]],
     *,
@@ -646,14 +880,25 @@ def build_candidate_clusters(
         reverse=True,
     )
 
+    ranked_with_lanes: list[tuple[str, tuple[float, list[int], str]]] = []
+    for coherence, member_indices in raw_clusters:
+        member_items = [items[i] for i in member_indices]
+        headlines = [it["title"] for it in member_items[:5]]
+        lane = classify_cluster_lane(member_items, headlines)
+        ranked_with_lanes.append((lane, (coherence, member_indices, lane)))
+
+    chosen_clusters = select_domain_balanced_entries(
+        ranked_with_lanes,
+        quotas=LANE_CANDIDATE_QUOTAS,
+        max_total=MAX_CANDIDATE_CLUSTERS,
+    )
+
     date_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
     clusters: list[dict[str, Any]] = []
-    for seq, (coherence, member_indices) in enumerate(
-        raw_clusters[:MAX_CANDIDATE_CLUSTERS], start=1
-    ):
+    for seq, (coherence, member_indices, lane) in enumerate(chosen_clusters, start=1):
         cluster_items = [items[i] for i in member_indices]
         regions = list(dict.fromkeys(it["region"] for it in cluster_items if it.get("region")))
-        domains = sorted({d for it in cluster_items for d in it.get("domains", [])})
+        domains = derive_cluster_domains(cluster_items, lane)
         mean_bias = round(
             sum(float(it.get("bias_prior", 0.0)) for it in cluster_items) / len(cluster_items),
             3,
@@ -662,6 +907,7 @@ def build_candidate_clusters(
         clusters.append(
             {
                 "cluster_id": f"event_{date_tag}_{seq:02d}_{lead_slug}",
+                "lane": lane,
                 "regions": regions,
                 "domains": domains,
                 "headline_candidates": [it["title"] for it in cluster_items[:5]],

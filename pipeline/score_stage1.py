@@ -30,6 +30,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from pipeline.ingest import (  # noqa: E402
+    classify_cluster_lane,
+    select_domain_balanced_entries,
+)
 from pipeline.models import (  # noqa: E402
     SignificanceResult,
     validate_significance_citations,
@@ -346,18 +350,51 @@ def run_stage1(
             logger.warning("Skipping failed Stage 1 score for cluster %s: %s", cid, exc)
             skipped_clusters.append({"cluster_id": cid, "error": str(exc)})
 
+    # Order publish-ready results with domain-balanced priority so downstream
+    # stages see Geopolitics/Macro, Tech/AI, Markets, and Sports slots evenly.
+    clusters_by_id = {str(c.get("cluster_id")): c for c in clusters}
+    publish_ranked: list[tuple[str, SignificanceResult]] = []
+    non_publish: list[SignificanceResult] = []
+    lane_publish_counts: dict[str, int] = {
+        "geopolitics": 0,
+        "markets": 0,
+        "tech": 0,
+        "sports": 0,
+    }
+
+    for r in sorted(results, key=lambda item: item.significance_score, reverse=True):
+        if r.should_publish:
+            c_obj = clusters_by_id.get(r.cluster_id, {})
+            lane = classify_cluster_lane(
+                c_obj.get("items", []),
+                c_obj.get("headline_candidates"),
+                r.primary_domains,
+            )
+            lane_publish_counts[lane] = lane_publish_counts.get(lane, 0) + 1
+            publish_ranked.append((lane, r))
+        else:
+            non_publish.append(r)
+
+    balanced_publish = select_domain_balanced_entries(
+        publish_ranked,
+        quotas={"sports": 2, "tech": 2, "markets": 2, "geopolitics": 2},
+        max_total=max(1, len(publish_ranked)),
+    )
+    ordered_results: list[SignificanceResult] = [*balanced_publish, *non_publish]
+
     output_payload = {
         "dry_run": dry_run,
         "used_synthetic_fallback": used_synthetic,
-        "scored_count": len(results),
+        "scored_count": len(ordered_results),
         "skipped_count": len(skipped_clusters),
-        "publish_count": sum(1 for r in results if r.should_publish),
-        "results": [r.model_dump(mode="json") for r in results],
+        "publish_count": len(balanced_publish),
+        "publish_by_lane": lane_publish_counts,
+        "results": [r.model_dump(mode="json") for r in ordered_results],
         "skipped_clusters": skipped_clusters,
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(output_payload, indent=2), encoding="utf-8")
-    return results
+    return ordered_results
 
 
 def main() -> None:

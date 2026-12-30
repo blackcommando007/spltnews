@@ -11,6 +11,7 @@ import { resolveFacetSourceUrl, resolveStorySourceUrl } from "@/lib/seed";
 import { fetchStaticStoryIds, fetchStoryWithFacets } from "@/lib/supabase";
 
 export const revalidate = 21600;
+export const dynamicParams = true;
 
 export async function generateStaticParams() {
   return fetchStaticStoryIds();
