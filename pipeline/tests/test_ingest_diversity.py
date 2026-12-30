@@ -508,3 +508,31 @@ def test_per_region_cap_prevents_us_and_russia_flooding_and_isolates_youtube_rad
     todo_reg = [s for s in sources_reg if not s.enabled]
     assert len(enabled_reg) >= 90
     assert len(todo_reg) <= 8
+
+
+def test_model_router_module_level_pacing_guard(monkeypatch) -> None:
+    import lib.model_router as mr
+
+    assert mr.MIN_CALL_INTERVAL_S == 4.9
+    monkeypatch.setattr(mr, "_LAST_CALL_MONOTONIC", None)
+
+    clock = [100.0]
+    slept: list[float] = []
+
+    def _fake_clock() -> float:
+        return clock[0]
+
+    def _fake_sleep(seconds: float) -> None:
+        slept.append(round(seconds, 2))
+        clock[0] += seconds
+
+    # First call does not sleep; second call 2.0s later sleeps 2.9s to honor 4.9s spacing
+    assert mr._pace_before_live_call(4.9, sleep_fn=_fake_sleep, clock_fn=_fake_clock) == 0.0
+    clock[0] += 2.0
+    waited = mr._pace_before_live_call(4.9, sleep_fn=_fake_sleep, clock_fn=_fake_clock)
+    assert round(waited, 2) == 2.9
+    assert slept == [2.9]
+
+    # Env var GEMINI_MIN_INTERVAL_S overrides default
+    monkeypatch.setenv("GEMINI_MIN_INTERVAL_S", "4.5")
+    assert mr._resolve_min_call_interval() == 4.5
