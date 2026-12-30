@@ -7,7 +7,7 @@ YouTube Topic Radars strictly non-citable (for topic discovery & angle scouting
 only), deduplicates by SHA-256 canonical URL + 7-day recency window + same-outlet
 cosine > 0.85 near-duplicate drop, merges duplicate breaking-event clusters
 (cosine > 0.72 with `all-MiniLM-L6-v2` or overlapping top salient entities),
-reserves per-lane candidate slots (`MAX_CANDIDATE_CLUSTERS = 28`) with a 1-outlet
+reserves per-lane candidate slots (`MAX_CANDIDATE_CLUSTERS = 40`) with a 1-outlet
 fallback strictly for verified sports outlets, and writes candidate clusters to
 `data/sample_clusters.json`.
 """
@@ -49,13 +49,13 @@ EVENT_CLUSTER_SEED_COSINE = 0.50
 EVENT_CLUSTER_MEAN_COSINE = 0.47
 CLUSTER_MERGE_COSINE = 0.72
 MAX_ITEMS_PER_CLUSTER = 6
-MAX_CANDIDATE_CLUSTERS = 28
-MAX_CANDIDATES_PER_PRIMARY_REGION = 5
+MAX_CANDIDATE_CLUSTERS = 40
+MAX_CANDIDATES_PER_PRIMARY_REGION = 8
 LANE_CANDIDATE_QUOTAS: dict[str, int] = {
-    "sports": 6,
-    "markets": 6,
-    "tech": 6,
-    "geopolitics": 10,
+    "sports": 12,
+    "markets": 8,
+    "tech": 8,
+    "geopolitics": 12,
 }
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -124,27 +124,30 @@ _STRONG_SPORTS_PHRASES = frozenset(
 )
 _SPORTS_KEYWORDS = frozenset(
     {
-        # Basketball / NBA
+        # Basketball / NBA (unambiguous multi-word or league/club identifiers only)
         "nba",
         "lakers",
         "celtics",
         "warriors",
         "knicks",
-        "bucks",
+        "milwaukee bucks",
         "nuggets",
-        "thunder",
+        "oklahoma city thunder",
         "cavaliers",
         "mavericks",
-        "spurs",
+        "san antonio spurs",
         "timberwolves",
         "clippers",
-        "suns",
-        "heat",
+        "phoenix suns",
+        "miami heat",
         "sixers",
-        "playoffs",
+        "nba playoffs",
         "western conference",
         "eastern conference",
-        # Football — PL, La Liga, Serie A, Bundesliga, UCL & Transfers
+        # Football — PL, La Liga, Serie A, Bundesliga, UCL & Explicit Football Context
+        # (Excludes generic words like defense, attack, national, goal, match, league, club, transfer, winger, defender, manager)
+        "football",
+        "soccer",
         "premier league",
         "epl",
         "la liga",
@@ -154,14 +157,14 @@ _SPORTS_KEYWORDS = frozenset(
         "champions league",
         "ucl",
         "europa league",
+        "el clasico",
         "arsenal",
         "liverpool",
         "manchester city",
         "manchester united",
-        "manchester",
         "chelsea",
         "tottenham",
-        "newcastle",
+        "newcastle united",
         "aston villa",
         "barcelona",
         "real madrid",
@@ -173,7 +176,7 @@ _SPORTS_KEYWORDS = frozenset(
         "juventus",
         "napoli",
         "atalanta",
-        "roma",
+        "as roma",
         "lazio",
         "scudetto",
         "bayern",
@@ -188,10 +191,6 @@ _SPORTS_KEYWORDS = frozenset(
         "striker",
         "midfielder",
         "goalkeeper",
-        "winger",
-        "defender",
-        "manager",
-        "head coach",
         "transfer window",
         "release clause",
         "loan move",
@@ -207,36 +206,31 @@ _SPORTS_KEYWORDS = frozenset(
         "paddock",
         "pit lane",
         "pole position",
-        "qualifying",
         "verstappen",
         "hamilton",
         "leclerc",
         "norris",
         "piastri",
-        "russell",
         "sainz",
         "alonso",
         "ferrari",
         "mclaren",
-        "red bull",
-        "mercedes",
-        "aston martin",
-        "williams",
+        "red bull racing",
         "fia",
-        # Cricket
+        # Cricket (excludes 'icc' which collides with International Criminal Court, and 'century'/'ashes')
         "cricket",
         "wicket",
         "innings",
         "ipl",
         "bcci",
-        "icc",
+        "espncricinfo",
         "test series",
         "test match",
         "t20",
         "odi",
-        "ashes",
-        "century",
-        # Tennis
+        "the ashes",
+        "border-gavaskar",
+        # Tennis (excludes bare 'us open' which collides with 'US open to...')
         "tennis",
         "atp",
         "wta",
@@ -244,7 +238,6 @@ _SPORTS_KEYWORDS = frozenset(
         "roland garros",
         "french open",
         "australian open",
-        "us open",
         "grand slam",
         "djokovic",
         "alcaraz",
@@ -264,6 +257,26 @@ _SPORTS_KEYWORDS = frozenset(
         "uber cup",
     }
 )
+_EXPLICIT_FOOTBALL_COMPETITIONS = (
+    "football",
+    "soccer",
+    "premier league",
+    "epl",
+    "la liga",
+    "laliga",
+    "serie a",
+    "bundesliga",
+    "champions league",
+    "ucl",
+    "europa league",
+    "uefa",
+    "fifa",
+    "el clasico",
+    "scudetto",
+)
+_FOOTBALL_LEAGUE_LABELS = frozenset(
+    {"Premier League", "La Liga", "Serie A", "Bundesliga", "Champions League"}
+)
 _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "Premier League",
@@ -277,7 +290,7 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "chelsea",
             "tottenham",
             "aston villa",
-            "newcastle",
+            "newcastle united",
         ),
     ),
     (
@@ -285,6 +298,7 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "la liga",
             "laliga",
+            "el clasico",
             "real madrid",
             "barcelona",
             "atletico madrid",
@@ -301,7 +315,7 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "juventus",
             "napoli",
             "atalanta",
-            "roma",
+            "as roma",
             "scudetto",
         ),
     ),
@@ -310,6 +324,7 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "bundesliga",
             "bayern",
+            "bayern munich",
             "borussia dortmund",
             "dortmund",
             "leverkusen",
@@ -326,17 +341,20 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "football",
             "soccer",
             "premier league",
+            "epl",
             "la liga",
             "laliga",
             "serie a",
             "bundesliga",
             "champions league",
             "ucl",
+            "europa league",
             "uefa",
             "fifa",
+            "el clasico",
             "transfer window",
-            "striker",
-            "midfielder",
+            "release clause",
+            "penalty shootout",
             "goalkeeper",
         ),
     ),
@@ -349,9 +367,9 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "celtics",
             "warriors",
             "knicks",
-            "bucks",
+            "milwaukee bucks",
             "nuggets",
-            "thunder",
+            "oklahoma city thunder",
             "cavaliers",
             "mavericks",
         ),
@@ -364,18 +382,19 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "formula one",
             "grand prix",
             "paddock",
+            "pole position",
             "verstappen",
             "hamilton",
             "leclerc",
             "norris",
             "ferrari",
             "mclaren",
-            "red bull",
+            "red bull racing",
         ),
     ),
     (
         "Cricket",
-        ("cricket", "ipl", "bcci", "icc", "wicket", "innings", "test series", "t20", "odi"),
+        ("cricket", "ipl", "bcci", "espncricinfo", "wicket", "innings", "test series", "t20", "odi"),
     ),
     (
         "Tennis",
@@ -396,6 +415,35 @@ _SPORTS_SUBTAG_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("Golf", ("golf", "pga tour", "lpga", "ryder cup", "liv golf")),
     ("Badminton", ("badminton", "bwf", "all england", "thomas cup", "uber cup")),
+)
+_GEOPOLITICS_KEYWORDS = frozenset(
+    {
+        "parliament",
+        "prime minister",
+        "pm",
+        "minister",
+        "ministry",
+        "government",
+        "senate",
+        "congress",
+        "white house",
+        "kremlin",
+        "pentagon",
+        "nato",
+        "sanctions",
+        "treaty",
+        "diplomacy",
+        "military",
+        "defense",
+        "defence",
+        "missile",
+        "missiles",
+        "ceasefire",
+        "cyberattack",
+        "cyberattacks",
+        "defaced",
+        "security council",
+    }
 )
 _TECH_KEYWORDS = frozenset(
     {
@@ -1236,27 +1284,6 @@ def is_dedicated_sports_item(item: Mapping[str, Any]) -> bool:
     return bool(raw_domains) and all(d in _SPORTS_SUBDOMAINS for d in raw_domains)
 
 
-def infer_sports_subtags(items: Sequence[Mapping[str, Any]], text: str = "") -> list[str]:
-    """Infer specific sport/league tags (Premier League, La Liga, Serie A, Bundesliga, Champions League, NBA, F1, Cricket, Tennis, Golf, Badminton)."""
-    combined = (
-        text
-        + " "
-        + " ".join(
-            f"{it.get('title', '')} {str(it.get('summary', ''))[:180]}" for it in items
-        )
-    ).lower()
-
-    matched: list[str] = []
-    for label, patterns in _SPORTS_SUBTAG_PATTERNS:
-        if any(
-            re.search(rf"(?<![a-z0-9]){re.escape(pat)}(?![a-z0-9])", combined)
-            for pat in patterns
-        ):
-            if label not in matched:
-                matched.append(label)
-    return matched
-
-
 _VERIFIED_SPORTS_OUTLET_PREFIXES = (
     "bbc sport",
     "sky sports",
@@ -1270,15 +1297,73 @@ _VERIFIED_SPORTS_OUTLET_PREFIXES = (
 )
 
 
-def is_verified_sports_fallback_item(item: Mapping[str, Any]) -> bool:
-    """True strictly for open-RSS verified dedicated sports desks (Table 3) covering PL/top European football, NBA, F1, Cricket, or Tennis."""
+def _has_strict_word_phrase(text: str, phrase: str) -> bool:
+    """Match a keyword/phrase on strict non-hyphenated word boundaries (so 'right-winger' never matches 'winger')."""
+    return bool(
+        re.search(rf"(?<![a-z0-9-]){re.escape(phrase)}(?![a-z0-9-])", text)
+    )
+
+
+def is_verified_table3_sports_item(item: Mapping[str, Any]) -> bool:
+    """True when an item comes from a verified Table 3 dedicated sports desk."""
     if is_topic_radar_item(item) or not is_dedicated_sports_item(item):
         return False
-    if not item.get("chunk_ids"):
-        return False
-
     outlet_low = str(item.get("outlet") or "").strip().lower()
-    if not outlet_low.startswith(_VERIFIED_SPORTS_OUTLET_PREFIXES):
+    return outlet_low.startswith(_VERIFIED_SPORTS_OUTLET_PREFIXES)
+
+
+def infer_sports_subtags(items: Sequence[Mapping[str, Any]], text: str = "") -> list[str]:
+    """Infer specific sport/league tags strictly from verified Table 3 sports feeds or explicit word-boundary sports context."""
+    combined = (
+        text
+        + " "
+        + " ".join(
+            f"{it.get('title', '')} {str(it.get('summary', ''))[:180]}" for it in items
+        )
+    ).lower()
+
+    from_verified_sports_feed = bool(items) and any(
+        is_verified_table3_sports_item(it) for it in items
+    )
+
+    if not from_verified_sports_feed:
+        # Never infer sports/football subtags on non-Table-3 geopolitics/cyber/tech stories
+        geo_or_tech_hits = sum(
+            1
+            for kw in (*_GEOPOLITICS_KEYWORDS, *_TECH_KEYWORDS)
+            if _has_strict_word_phrase(combined, kw)
+        )
+        sport_hits = sum(
+            1 for kw in _SPORTS_KEYWORDS if _has_strict_word_phrase(combined, kw)
+        )
+        if geo_or_tech_hits > 0 and geo_or_tech_hits >= sport_hits:
+            return []
+
+    matched: list[str] = []
+    for label, patterns in _SPORTS_SUBTAG_PATTERNS:
+        hit_count = sum(1 for pat in patterns if _has_strict_word_phrase(combined, pat))
+        if hit_count == 0:
+            continue
+        if not from_verified_sports_feed and label in ({"Football"} | _FOOTBALL_LEAGUE_LABELS):
+            has_explicit_comp = any(
+                _has_strict_word_phrase(combined, comp)
+                for comp in _EXPLICIT_FOOTBALL_COMPETITIONS
+            )
+            # Non-Table-3 articles require explicit competition/football word-boundary context (or 2+ distinct club matches)
+            if not has_explicit_comp and hit_count < 2:
+                continue
+        if label not in matched:
+            matched.append(label)
+
+    # Ensure every matched European football league also carries the canonical "Football" tag
+    if any(lbl in _FOOTBALL_LEAGUE_LABELS for lbl in matched) and "Football" not in matched:
+        matched.append("Football")
+    return matched
+
+
+def is_verified_sports_fallback_item(item: Mapping[str, Any]) -> bool:
+    """True strictly for open-RSS verified dedicated sports desks (Table 3) covering PL/top European football, NBA, F1, Cricket, or Tennis."""
+    if not is_verified_table3_sports_item(item) or not item.get("chunk_ids"):
         return False
 
     raw_domains = {
@@ -1299,13 +1384,53 @@ def classify_cluster_lane(
     primary_domains: Sequence[str] | None = None,
 ) -> str:
     """Classify a cluster into one of four balanced editorial lanes: sports, tech, markets, geopolitics."""
+    verified_sports_majority = bool(items) and (
+        sum(1 for it in items if is_verified_table3_sports_item(it)) * 2 >= len(items)
+    )
+    dedicated_sports_majority = bool(items) and (
+        sum(1 for it in items if is_dedicated_sports_item(it)) * 2 >= len(items)
+    )
+
     if primary_domains:
-        lowered = [d.strip().lower() for d in primary_domains if d.strip()]
-        if any(d in _SPORTS_SUBDOMAINS for d in lowered):
+        lowered = [
+            re.sub(r"\(.*?\)", "", str(d)).strip().lower()
+            for d in primary_domains
+            if str(d).strip()
+        ]
+        non_sports_domains = {
+            "geopolitics",
+            "defense",
+            "defence",
+            "policy",
+            "diplomacy",
+            "security",
+            "energy",
+            "ai",
+            "technology",
+            "tech",
+            "semiconductors/chips",
+            "chips",
+            "semiconductors",
+            "cybersecurity",
+            "cloud",
+            "markets",
+            "business",
+            "macroeconomics",
+            "macro",
+            "trade",
+            "economy",
+        }
+        has_non_sports_primary = any(d in non_sports_domains for d in lowered)
+        if any(d in _SPORTS_SUBDOMAINS for d in lowered) and (
+            verified_sports_majority
+            or dedicated_sports_majority
+            or not has_non_sports_primary
+            or (lowered and lowered[0] in _SPORTS_SUBDOMAINS)
+        ):
             return "sports"
-        if any(
-            d
-            in {
+
+        for dom in lowered:
+            if dom in {
                 "ai",
                 "technology",
                 "tech",
@@ -1313,20 +1438,18 @@ def classify_cluster_lane(
                 "chips",
                 "semiconductors",
                 "cybersecurity",
-            }
-            for d in lowered
-        ):
-            return "tech"
-        if (
-            any(d in {"markets", "business", "macroeconomics", "macro"} for d in lowered)
-            and "geopolitics" not in lowered
-        ):
-            return "markets"
+                "cloud",
+            }:
+                if "geopolitics" in lowered and lowered.index("geopolitics") < lowered.index(dom):
+                    return "geopolitics"
+                return "tech"
+            if dom in {"geopolitics", "defense", "defence", "policy", "diplomacy", "security", "energy"}:
+                return "geopolitics"
+            if dom in {"markets", "business", "macroeconomics", "macro", "trade", "economy"}:
+                return "markets"
 
-    if items:
-        sports_items = sum(1 for it in items if is_dedicated_sports_item(it))
-        if sports_items * 2 >= len(items):
-            return "sports"
+    if verified_sports_majority or dedicated_sports_majority:
+        return "sports"
 
     text = " ".join(
         headline_candidates
@@ -1335,22 +1458,24 @@ def classify_cluster_lane(
     ).lower()
 
     def _hits(keywords: frozenset[str]) -> int:
-        return sum(
-            1
-            for kw in keywords
-            if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text)
-        )
+        return sum(1 for kw in keywords if _has_strict_word_phrase(text, kw))
 
     s_hits = _hits(_SPORTS_KEYWORDS)
     strong_sport = _hits(_STRONG_SPORTS_PHRASES) >= 1
+    g_hits = _hits(_GEOPOLITICS_KEYWORDS)
     t_hits = _hits(_TECH_KEYWORDS)
     m_hits = _hits(_MARKETS_KEYWORDS)
 
-    if (s_hits >= 2 or (strong_sport and s_hits >= 1)) and s_hits >= t_hits and s_hits >= m_hits:
+    if (
+        (s_hits >= 2 or (strong_sport and s_hits >= 1))
+        and s_hits > g_hits
+        and s_hits > t_hits
+        and s_hits > m_hits
+    ):
         return "sports"
-    if t_hits >= 2 and t_hits >= m_hits:
+    if t_hits >= 2 and t_hits >= m_hits and t_hits >= g_hits:
         return "tech"
-    if m_hits >= 2:
+    if m_hits >= 2 and m_hits >= g_hits:
         return "markets"
     return "geopolitics"
 
@@ -1613,7 +1738,9 @@ def select_domain_balanced_entries(
     region_counts: dict[str, int] = {}
     lane_order = ("sports", "tech", "markets", "geopolitics")
 
-    def _region_allowed(idx: int) -> bool:
+    def _region_allowed(idx: int, entry_lane: str) -> bool:
+        if entry_lane == "sports":
+            return True
         if max_per_region is None or entry_regions is None or idx >= len(entry_regions):
             return True
         reg = entry_regions[idx]
@@ -1621,10 +1748,10 @@ def select_domain_balanced_entries(
             return True
         return region_counts.get(reg, 0) < max_per_region
 
-    def _record(idx: int, payload: Any) -> None:
+    def _record(idx: int, entry_lane: str, payload: Any) -> None:
         selected.append(payload)
         selected_idx.add(idx)
-        if entry_regions is not None and idx < len(entry_regions):
+        if entry_lane != "sports" and entry_regions is not None and idx < len(entry_regions):
             reg = entry_regions[idx]
             if reg and reg != "GLOBAL":
                 region_counts[reg] = region_counts.get(reg, 0) + 1
@@ -1635,16 +1762,16 @@ def select_domain_balanced_entries(
         for idx, (entry_lane, payload) in enumerate(ranked_entries):
             if taken >= quota or len(selected) >= max_total:
                 break
-            if idx in selected_idx or entry_lane != lane or not _region_allowed(idx):
+            if idx in selected_idx or entry_lane != lane or not _region_allowed(idx, entry_lane):
                 continue
-            _record(idx, payload)
+            _record(idx, entry_lane, payload)
             taken += 1
 
-    for idx, (_entry_lane, payload) in enumerate(ranked_entries):
+    for idx, (entry_lane, payload) in enumerate(ranked_entries):
         if len(selected) >= max_total:
             break
-        if idx not in selected_idx and _region_allowed(idx):
-            _record(idx, payload)
+        if idx not in selected_idx and _region_allowed(idx, entry_lane):
+            _record(idx, entry_lane, payload)
 
     return selected
 

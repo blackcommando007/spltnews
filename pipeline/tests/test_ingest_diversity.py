@@ -7,13 +7,18 @@ from pathlib import Path
 
 from pipeline.generate_stage3 import (
     MAX_LIVE_STORIES_PER_RUN,
+    MAX_QUOTA_PER_LANE,
     MAX_STORIES_PER_PRIMARY_REGION,
+    MIN_QUOTA_PER_LANE,
     build_chunks_from_cluster,
+    compute_cluster_composite_score,
     extract_cluster_sources,
     normalize_live_briefing_payload,
+    select_clusters_for_stage3,
     select_stage3_publish_queue,
 )
 from pipeline.ingest import (
+    LANE_CANDIDATE_QUOTAS,
     MAX_CANDIDATE_CLUSTERS,
     build_candidate_clusters,
     classify_cluster_lane,
@@ -349,8 +354,8 @@ def test_sports_reserved_slots_league_tags_and_single_outlet_verified_fallback(
 
 
 def test_per_region_cap_prevents_us_and_russia_flooding_and_isolates_youtube_radars() -> None:
-    """(c) Max 2 briefings per primary region prevents US and Russia/Ukraine flooding while preserving Sports, Markets, Tech, and Global Regions."""
-    assert MAX_STORIES_PER_PRIMARY_REGION == 2
+    """(c) Non-sports primary region cap prevents US and Russia/Ukraine flooding while exempting Sports and isolating YouTube radars."""
+    assert MAX_STORIES_PER_PRIMARY_REGION == 4
 
     clusters_by_id: dict[str, dict] = {}
     publish_results: list[dict] = []
@@ -394,13 +399,14 @@ def test_per_region_cap_prevents_us_and_russia_flooding_and_isolates_youtube_rad
             {"cluster_id": cid, "significance_score": 10, "primary_domains": ["Geopolitics"], "primary_regions": ["UK"]}
         )
 
-    # Add balanced Sports (2), Markets (2), Tech (1), and Global Regions ME / AF / LATAM (3)
+    # Add balanced Sports (2), Markets (2), Tech (2), and Global Regions ME / AF / LATAM (3)
     balanced_specs = [
         ("sp_f1", "sports", "UK", ["Sports", "F1"], "Verstappen takes pole position at Monza Formula 1 Grand Prix"),
         ("sp_ucl", "sports", "EU", ["Sports", "Football"], "Real Madrid defeat Bayern in UEFA Champions League semi-final"),
         ("mkt_sg", "markets", "SG", ["Markets", "Macroeconomics"], "Business Times reports ASEAN bond yields ease after MAS policy review"),
         ("mkt_in", "markets", "IN", ["Markets", "Business"], "Indian equities rally as RBI holds repo interest rate steady in Mumbai"),
         ("tech_tw", "tech", "TW", ["Technology", "AI"], "DIGITIMES reports TSMC accelerates CoWoS AI chip packaging in Taiwan"),
+        ("tech_kr", "tech", "KR", ["Technology", "Chips"], "Yonhap reports Samsung expands HBM4 memory wafer lines in Pyeongtaek"),
         ("glob_me", "geopolitics", "ME", ["Geopolitics"], "Saudi Arabia and Qatar sign Gulf cross-border rail treaty in Riyadh"),
         ("glob_af", "geopolitics", "AF", ["Geopolitics"], "African Union brokers Sudan humanitarian corridor talks in Addis Ababa"),
         ("glob_la", "geopolitics", "LATAM", ["Geopolitics"], "Brazil and Uruguay ratify Mercosur clean energy customs accord"),
@@ -419,14 +425,15 @@ def test_per_region_cap_prevents_us_and_russia_flooding_and_isolates_youtube_rad
     selected, dropped = select_stage3_publish_queue(
         publish_results,
         clusters_by_id,
-        max_stories=8,
+        max_stories=11,
         max_per_region=2,
         use_embeddings=False,
     )
-    assert len(selected) == 8
+    assert len(selected) == 11
     selected_regions = [
         infer_primary_story_region(clusters_by_id[r["cluster_id"]], r.get("primary_regions"))
         for r in selected
+        if clusters_by_id[r["cluster_id"]]["lane"] != "sports"
     ]
     assert selected_regions.count("US") <= 2
     assert selected_regions.count("RU_UA") <= 2
@@ -434,13 +441,18 @@ def test_per_region_cap_prevents_us_and_russia_flooding_and_isolates_youtube_rad
     selected_ids = {r["cluster_id"] for r in selected}
     assert {"sp_f1", "sp_ucl"} <= selected_ids
     assert {"mkt_sg", "mkt_in"} <= selected_ids
-    assert "tech_tw" in selected_ids
-    assert {"glob_me", "glob_af", "glob_la"} <= selected_ids
+    assert {"tech_tw", "tech_kr"} <= selected_ids
+    # Geopolitics lane is capped at max 5 (2 US + 2 RU_UA + 1 Global Region)
+    geo_selected = [
+        r["cluster_id"] for r in selected if clusters_by_id[r["cluster_id"]]["lane"] == "geopolitics"
+    ]
+    assert len(geo_selected) == 5
+    assert len({"glob_me", "glob_af", "glob_la"} & selected_ids) == 1
 
-    # Verify excess US and RU_UA clusters were explicitly logged with region_cap or per_run_cap
+    # Verify every unselected cluster was explicitly logged
     assert len(selected) + len(dropped) == len(publish_results)
 
-    # Also test pure region_cap enforcement when ONLY 5 US stories exist (max_stories=8 -> strictly 2 selected, 3 region_cap)
+    # Also test pure region_cap enforcement when ONLY 4 US non-sports stories exist with max_per_region=2
     only_us_results = publish_results[:4]
     sel_us, drop_us = select_stage3_publish_queue(
         only_us_results,
@@ -536,3 +548,265 @@ def test_model_router_module_level_pacing_guard(monkeypatch) -> None:
     # Env var GEMINI_MIN_INTERVAL_S overrides default
     monkeypatch.setenv("GEMINI_MIN_INTERVAL_S", "4.5")
     assert mr._resolve_min_call_interval() == 4.5
+
+
+def test_two_pass_stage3_selector_min2_max5_per_lane_and_20_story_rollover() -> None:
+    """Verify 2-pass Stage 3 selector:
+    1) Each lane gets >= 2 slots when available,
+    2) No lane exceeds 5 slots even with 8 high-scoring candidates (and US/NBA sports are exempt from region cap),
+    3) Total reaches up to 20 and unused lane slots roll over cleanly by composite score.
+    """
+    assert MAX_CANDIDATE_CLUSTERS == 40
+    assert LANE_CANDIDATE_QUOTAS == {
+        "sports": 12,
+        "markets": 8,
+        "tech": 8,
+        "geopolitics": 12,
+    }
+    assert MAX_LIVE_STORIES_PER_RUN == 20
+    assert MIN_QUOTA_PER_LANE == 2
+    assert MAX_QUOTA_PER_LANE == 5
+
+    # Verify composite score formula: significance_score + min(outlet_count, 6) * 0.25
+    assert (
+        compute_cluster_composite_score(
+            {"significance_score": 8}, {"outlet_count": 6}
+        )
+        == 9.5
+    )
+    assert (
+        compute_cluster_composite_score(
+            {"significance_score": 9}, {"outlet_count": 1}
+        )
+        == 9.25
+    )
+
+    # Case A: Full 20-story slate where every lane has 7-8 candidates (including 8 US/NBA sports games).
+    # Sports must NOT be truncated at 4 by regional caps, and NO lane may exceed 5 -> exact 5+5+5+5 = 20!
+    full_clusters: dict[str, dict] = {}
+    full_candidates: list[dict] = []
+    non_sports_regions = ["US", "EU", "SG", "IN", "ME", "LATAM", "AF", "KR"]
+    for idx in range(1, 9):
+        # 8 US NBA sports candidates (all region="US")
+        sp_id = f"sports_nba_{idx}"
+        full_clusters[sp_id] = {
+            "lane": "sports",
+            "outlet_count": 4,
+            "regions": ["US"],
+            "headline_candidates": [f"NBA playoff game {idx} overtime result"],
+        }
+        full_candidates.append(
+            {"cluster_id": sp_id, "significance_score": 10, "primary_regions": ["US"]}
+        )
+
+        for lane, base_score in (("markets", 9), ("tech", 8), ("geopolitics", 10)):
+            cid = f"{lane}_{idx}"
+            reg = non_sports_regions[idx - 1]
+            full_clusters[cid] = {
+                "lane": lane,
+                "outlet_count": 3,
+                "regions": [reg],
+                "headline_candidates": [f"Distinct {lane} headline {idx} in {reg}"],
+            }
+            full_candidates.append(
+                {"cluster_id": cid, "significance_score": base_score, "primary_regions": [reg]}
+            )
+
+    selected_20, dropped_20, lane_counts_20 = select_clusters_for_stage3(
+        full_candidates,
+        full_clusters,
+        max_stories=20,
+        min_per_lane=2,
+        max_per_lane=5,
+        max_per_region=4,
+    )
+    assert len(selected_20) == 20
+    assert lane_counts_20 == {
+        "sports": 5,
+        "markets": 5,
+        "tech": 5,
+        "geopolitics": 5,
+    }
+    assert all(count <= 5 for count in lane_counts_20.values())
+    assert any(d["reason"] == "lane_cap" for d in dropped_20)
+    assert len(selected_20) + len(dropped_20) == len(full_candidates)
+
+    # Case B: Tight 10-story cap where Geopolitics & Sports have 7 candidates at 10/10,
+    # while Tech and Markets have 2 candidates at 7/10 -> Pass 1 guarantees Tech=2 and Markets=2!
+    selected_10, _dropped_10, lane_counts_10 = select_clusters_for_stage3(
+        full_candidates,
+        full_clusters,
+        max_stories=10,
+        min_per_lane=2,
+        max_per_lane=5,
+    )
+    assert len(selected_10) == 10
+    assert lane_counts_10["tech"] >= 2
+    assert lane_counts_10["markets"] >= 2
+    assert lane_counts_10["sports"] >= 2
+    assert lane_counts_10["geopolitics"] >= 2
+    assert all(count <= 5 for count in lane_counts_10.values())
+
+    # Case C: Rollover + composite-score ordering when Tech has only 1 candidate (< 2 min quota)
+    # and Markets has only 3 candidates, with max_stories=14 -> unused Tech reserved slot rolls over
+    # cleanly so total reaches 14 (Sports=5, Geopolitics=5, Markets=3, Tech=1) without any lane > 5!
+    rollover_clusters: dict[str, dict] = {}
+    rollover_candidates: list[dict] = []
+
+    rollover_clusters["tech_only_1"] = {
+        "lane": "tech",
+        "outlet_count": 2,
+        "regions": ["TW"],
+        "headline_candidates": ["Single tech candidate"],
+    }
+    rollover_candidates.append({"cluster_id": "tech_only_1", "significance_score": 7, "primary_regions": ["TW"]})
+
+    for idx in range(1, 4):
+        cid = f"mkt_roll_{idx}"
+        reg = non_sports_regions[idx]
+        # Give mkt_roll_3 score=8 with 6 outlets (composite 9.50) so it beats a score=9, 1-outlet item (9.25)
+        outlets = 6 if idx == 3 else 2
+        rollover_clusters[cid] = {
+            "lane": "markets",
+            "outlet_count": outlets,
+            "regions": [reg],
+            "headline_candidates": [f"Markets rollover candidate {idx}"],
+        }
+        rollover_candidates.append({"cluster_id": cid, "significance_score": 8, "primary_regions": [reg]})
+
+    for lane in ("sports", "geopolitics"):
+        for idx in range(1, 8):
+            cid = f"{lane}_roll_{idx}"
+            reg = non_sports_regions[idx % len(non_sports_regions)]
+            rollover_clusters[cid] = {
+                "lane": lane,
+                "outlet_count": 1,
+                "regions": [reg],
+                "headline_candidates": [f"{lane} candidate {idx}"],
+            }
+            rollover_candidates.append({"cluster_id": cid, "significance_score": 9, "primary_regions": [reg]})
+
+    selected_roll, _dropped_roll, counts_roll = select_clusters_for_stage3(
+        rollover_candidates,
+        rollover_clusters,
+        max_stories=14,
+        min_per_lane=2,
+        max_per_lane=5,
+        max_per_region=4,
+    )
+    assert len(selected_roll) == 14
+    assert counts_roll == {
+        "sports": 5,
+        "markets": 3,
+        "tech": 1,
+        "geopolitics": 5,
+    }
+    # Verify composite score (8 + 6*0.25 = 9.50) ranked mkt_roll_3 ahead of 9 + 1*0.25 = 9.25 Pass-2 contenders
+    selected_roll_ids = [r["cluster_id"] for r in selected_roll]
+    assert "mkt_roll_3" in selected_roll_ids
+
+
+def test_french_pm_lecornu_cyberattack_headline_never_tagged_sports_or_football() -> None:
+    """Regression test: Geopolitics/AI cyberattack articles containing words like defense, attack,
+    national, goal, match, league, transfer, club, or right-winger must NEVER be tagged Sports or Football.
+    """
+    from pipeline.ingest import derive_cluster_domains, infer_sports_subtags
+
+    headline = (
+        "French PM Lecornu Blames AI for Industrial-Scale Cyberattacks After Parliament Site Defaced"
+    )
+    tricky_body = (
+        "French Prime Minister Sebastien Lecornu warned national defense officials that AI tools "
+        "enabled industrial-scale cyberattacks after the National Assembly site was defaced. "
+        "Right-winger opposition MPs argued the attack's goal was to match foreign league capabilities "
+        "and disrupt cross-border data transfer across the European club of allies."
+    )
+    # Include general Table 1 outlets whose feed-level domains include 'Sports (Football)'
+    items = [
+        _make_item(
+            "dw_cyber_01",
+            "Deutsche Welle (DW) English",
+            "EU",
+            headline,
+            tricky_body,
+            ["Geopolitics", "Macroeconomics", "Technology", "Sports (Football)"],
+        ),
+        _make_item(
+            "f24_cyber_01",
+            "FRANCE 24 English",
+            "EU",
+            headline,
+            tricky_body,
+            ["Geopolitics", "Defense", "Policy", "AI"],
+        ),
+    ]
+
+    assert infer_sports_subtags(items, headline) == []
+    lane = classify_cluster_lane(items, [headline])
+    assert lane in {"geopolitics", "tech"}
+    assert lane != "sports"
+
+    assert (
+        classify_cluster_lane(
+            items,
+            [headline],
+            primary_domains=["Geopolitics", "Defense", "Policy", "AI"],
+        )
+        == "geopolitics"
+    )
+
+    derived_domains = derive_cluster_domains(items, lane)
+    lowered_derived = {d.lower() for d in derived_domains}
+    assert "sports" not in lowered_derived
+    assert "football" not in lowered_derived
+
+    # Even if an LLM hallucinated 'Football' into raw Stage 3 domains on a geopolitics cluster, it is stripped
+    cluster = {
+        "cluster_id": "event_lecornu_cyber",
+        "lane": lane,
+        "domains": ["Geopolitics", "Defense", "Policy", "AI"],
+        "regions": ["EU"],
+        "headline_candidates": [headline],
+        "items": items,
+    }
+    allowed = [cid for it in items for cid in it["chunk_ids"]]
+    norm_briefing = normalize_live_briefing_payload(
+        {
+            "headline": headline,
+            "dek": "French officials warn AI accelerated coordinated cyberattacks against parliamentary infrastructure.",
+            "domains": ["Geopolitics", "Defense", "Policy", "AI", "Football"],
+            "regions": ["EU"],
+            "body": {
+                "what_happened": tricky_body,
+                "why_it_matters": "State infrastructure faces automated intrusion attempts.",
+                "what_happens_next": "French cyber defense agencies will audit parliamentary networks.",
+            },
+            "include_gen_z_implications": False,
+            "citations": {
+                "what_happened": [allowed[0]],
+                "why_it_matters": [allowed[1]],
+                "what_happens_next": [],
+                "gen_z_implications": [],
+            },
+            "source_outlets": ["Deutsche Welle (DW) English", "FRANCE 24 English"],
+        },
+        cluster,
+        allowed,
+    )
+    norm_domains_low = {d.lower() for d in norm_briefing["domains"]}
+    assert "sports" not in norm_domains_low
+    assert "football" not in norm_domains_low
+
+    # Meanwhile, a verified Table 3 football story cleanly receives both 'Sports' and 'Football'
+    verified_fb_item = _make_item(
+        "guardian_ll_01",
+        "The Guardian — La Liga",
+        "EU",
+        "Real Madrid beat Barcelona in La Liga title clash",
+        "Jude Bellingham scored late as Real Madrid defeated Barcelona at the Bernabeu.",
+        ["Sports", "La Liga"],
+    )
+    fb_lane = classify_cluster_lane([verified_fb_item], [verified_fb_item["title"]])
+    assert fb_lane == "sports"
+    fb_domains = derive_cluster_domains([verified_fb_item], fb_lane)
+    assert "Sports" in fb_domains and "Football" in fb_domains

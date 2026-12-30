@@ -1,6 +1,7 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
+- **Phase G.3 (20-Story Stage 3 Cap, 2-Pass Min-2/Max-5 Per-Lane Selector, 40-Cluster Candidate Pool & 100-Min Workflow Timeout):** [DONE] (2026-12-30)
 - **Phase G.2 (104-Feed Global/Sports/Radar Registry, >0.72 Breaking-Event Dedup, 1-Outlet Verified Sports Fallback & Max-2-Per-Region Geographic Balance):** [DONE] (2026-12-30)
 - **Phase G.1 (Domain-Balanced Sports/Tech/Macro Slots, 8-Story Cap, 1-Line Drop Telemetry & Off-Peak `:17` Cron):** [DONE] (2026-12-30)
 - **Phase G (Remove Mock Articles From Production & Verify Real 6-Hour RSS Ingestion):** [DONE] (2026-12-30)
@@ -13,6 +14,11 @@
 - **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
+- **Phase G.3 — 20-Story Stage 3 Cap, 2-Pass Min-2/Max-5 Per-Lane Selector, 40-Cluster Candidate Pool & 100-Min Timeout:**
+  - Raised GitHub Actions `ingest` job `timeout-minutes` to `100` in `.github/workflows/ingest.yml` and set `MIN_CALL_INTERVAL_S = 4.9` in `lib/model_router.py` plus `time.sleep(1.5)` inter-cluster pacing in `pipeline/generate_stage3.py`.
+  - Raised `MAX_CANDIDATE_CLUSTERS = 40` (`LANE_CANDIDATE_QUOTAS = {"sports": 12, "markets": 8, "tech": 8, "geopolitics": 12}`) in `pipeline/ingest.py` and exempted `sports` clusters from regional caps so busy NBA / European football morning slates are never truncated before Stage 1 scoring or Stage 3 synthesis.
+  - Implemented 2-pass `select_clusters_for_stage3()` in `pipeline/generate_stage3.py` (`MAX_LIVE_STORIES_PER_RUN = 20`, `MIN_QUOTA_PER_LANE = 2`, `MAX_QUOTA_PER_LANE = 5`, `MAX_STORIES_PER_PRIMARY_REGION = 4` for non-sports): Pass 1 guarantees up to 2 highest-scoring slots per lane, Pass 2 fills remaining and rollover slots up to 20 by composite score (`significance_score + min(outlet_count, 6) * 0.25`) while capping every lane at max 5, and logs `Selected X clusters: sports=..., markets=..., tech=..., geopolitics=...` (`23/23` unit tests passing).
+  - Hardened `Sports -> Football` tag filtering in `web/src/lib/taxonomy.ts` (strictly requiring exact `Sports` + `Football` tags in `domains`/`tags`, eliminating loose body-text keyword matching on words like `transfer`/`club`/`winger`) and tightened `infer_sports_subtags()` + `classify_cluster_lane()` across `pipeline/ingest.py`, `pipeline/score_stage1.py`, and `pipeline/generate_stage3.py` with strict non-hyphenated word boundaries so Geopolitics/Cyber briefings are never misclassified into `Sports` or `Football`.
 - **Phase G.2 — 104-Feed Global/Sports/Radar Registry, `> 0.72` Breaking-Event Dedup, 1-Outlet Verified Sports Fallback & Geographic Balance:**
   - Audited all 15 original `TODO_VERIFY_*` entries in `.agent/context/sources_rss.md` (`HTTP 200` + valid XML): enabled 11 live feeds across SG (`The Straits Times`, `The Business Times`), TW (`Focus Taiwan`, `Taipei Times`, `DIGITIMES Asia`), KR (`Yonhap`, `The Korea Herald`), CN (`Xinhua`, `CGTN`, `Sixth Tone`), and IN (`ET Now` YouTube), keeping 4 unavailable/403 endpoints (`TODAY`, `Taiwan News`, `Korea JoongAng Daily`, `Arirang News`) as `TODO_VERIFY_*`.
   - Expanded `.agent/context/sources_rss.md` to **104 live-verified enabled feeds** (`89` Open RSS + `15` YouTube Topic Radars; `7` `TODO_VERIFY_*` skipped): added 9 verified YouTube topic radars (`TLDR News Global`, `TLDR Business`, `TLDR News EU`, `TLDR News UK`, `How Money Works`, `Bloomberg Originals`, `Groww`, `StockEdge`, `upGrad` — strictly non-citable topic discovery only), 17 dedicated Sports & league feeds (`The Athletic`, `Formula 1 Official`, `Autosport F1`, plus BBC/Guardian/ESPN feeds for `Premier League`, `La Liga`, `Serie A`, `Bundesliga`, `Champions League`, `Golf`, and `Badminton`), and 24 global regional Open RSS feeds across Middle East & Gulf, South & SE Asia, Africa, Latin America, Spain/Hungary, Canada, and Australia.

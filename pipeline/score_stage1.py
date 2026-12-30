@@ -31,9 +31,11 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from pipeline.ingest import (  # noqa: E402
+    _SPORTS_SUBDOMAINS,
     classify_cluster_lane,
     infer_primary_story_region,
     is_topic_radar_item,
+    is_verified_table3_sports_item,
     select_domain_balanced_entries,
 )
 from pipeline.models import (  # noqa: E402
@@ -303,6 +305,25 @@ def score_cluster(
                     dict.fromkeys(str(x).strip() for x in parsed[list_key] if str(x).strip())
                 )
 
+        # Prevent non-sports Geopolitics/Tech clusters from acquiring stray Sports/Football tags
+        citable_items = _citable_cluster_items(cluster)
+        cluster_lane = str(
+            cluster.get("lane")
+            or classify_cluster_lane(citable_items, cluster.get("headline_candidates"))
+        )
+        if (
+            cluster_lane != "sports"
+            and not any(is_verified_table3_sports_item(it) for it in citable_items)
+            and isinstance(parsed.get("primary_domains"), list)
+        ):
+            filtered_domains = [
+                d
+                for d in parsed["primary_domains"]
+                if re.sub(r"\(.*?\)", "", str(d)).strip().lower() not in _SPORTS_SUBDOMAINS
+            ]
+            if filtered_domains:
+                parsed["primary_domains"] = filtered_domains
+
         if cluster.get("verified_sports_single_outlet") and isinstance(
             parsed.get("missing_evidence"), list
         ):
@@ -416,10 +437,10 @@ def run_stage1(
     # publish-ready result in the output so Stage 3 logs explicit drop telemetry.
     prioritized_publish = select_domain_balanced_entries(
         publish_ranked,
-        quotas={"sports": 2, "tech": 2, "markets": 2, "geopolitics": 3},
+        quotas={"sports": 5, "tech": 5, "markets": 5, "geopolitics": 5},
         max_total=max(1, len(publish_ranked)),
         entry_regions=publish_regions,
-        max_per_region=2,
+        max_per_region=4,
     )
     prioritized_ids = {r.cluster_id for r in prioritized_publish}
     overflow_publish = [

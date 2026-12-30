@@ -28,15 +28,16 @@ from urllib import parse as urlparse
 from urllib import request as urlrequest
 
 logger = logging.getLogger(__name__)
-MAX_LIVE_STORIES_PER_RUN = 8
-MAX_STORIES_PER_PRIMARY_REGION = 2
+MAX_LIVE_STORIES_PER_RUN = 20
+MIN_QUOTA_PER_LANE = 2
+MAX_QUOTA_PER_LANE = 5
+MAX_STORIES_PER_PRIMARY_REGION = 4
+STAGE3_CLUSTER_PACING_S = 1.5
 RECENT_DEDUP_HOURS = 48
 STAGE3_DEDUP_COSINE = 0.72
+STAGE3_LANES: tuple[str, ...] = ("sports", "markets", "tech", "geopolitics")
 STAGE3_LANE_QUOTAS: dict[str, int] = {
-    "sports": 2,
-    "markets": 2,
-    "tech": 2,
-    "geopolitics": 2,
+    lane: MIN_QUOTA_PER_LANE for lane in STAGE3_LANES
 }
 VALID_GEN_Z_MECHANISMS = frozenset(
     {
@@ -70,6 +71,8 @@ from pipeline.db_writer import (  # noqa: E402
     normalize_supabase_url,
 )
 from pipeline.ingest import (  # noqa: E402
+    _FOOTBALL_LEAGUE_LABELS,
+    _SPORTS_SUBDOMAINS,
     MAX_ITEMS_PER_CLUSTER,
     classify_cluster_lane,
     cluster_representation_text,
@@ -77,6 +80,7 @@ from pipeline.ingest import (  # noqa: E402
     compute_text_cosine_matrix,
     infer_primary_story_region,
     is_topic_radar_item,
+    is_verified_table3_sports_item,
 )
 from pipeline.models import (  # noqa: E402
     NLI_MAX_ATTEMPTS,
@@ -380,11 +384,37 @@ def normalize_live_briefing_payload(
     }
 
     cluster_domains = [str(d).strip() for d in cluster.get("domains", []) if str(d).strip()]
-    domains = list(
-        dict.fromkeys(
-            str(d).strip() for d in (raw.get("domains") or cluster_domains or ["Geopolitics"]) if str(d).strip()
+    citable_for_lane = _citable_items(cluster)
+    effective_lane = str(
+        cluster.get("lane")
+        or classify_cluster_lane(
+            citable_for_lane, cluster.get("headline_candidates"), cluster_domains
         )
     )
+    domains = list(
+        dict.fromkeys(
+            str(d).strip()
+            for d in (raw.get("domains") or cluster_domains or ["Geopolitics"])
+            if str(d).strip()
+        )
+    )
+    if effective_lane == "sports":
+        for cd in cluster_domains:
+            if cd not in domains:
+                domains.append(cd)
+        if not any(d.lower() == "sports" for d in domains):
+            domains.insert(0, "Sports")
+        if (
+            any(d in _FOOTBALL_LEAGUE_LABELS or d.lower() == "soccer" for d in domains)
+            and not any(d.lower() == "football" for d in domains)
+        ):
+            domains.insert(1, "Football")
+    elif not any(is_verified_table3_sports_item(it) for it in citable_for_lane):
+        domains = [
+            d
+            for d in domains
+            if re.sub(r"\(.*?\)", "", d).strip().lower() not in _SPORTS_SUBDOMAINS
+        ] or ["Geopolitics"]
     cluster_regions = [str(r).strip() for r in cluster.get("regions", []) if str(r).strip()]
     regions = list(
         dict.fromkeys(
@@ -834,16 +864,166 @@ def _absorb_duplicate_citable_items(
         )[:5]
 
 
+def compute_cluster_composite_score(
+    cand_res: Mapping[str, Any],
+    cand_cluster: Mapping[str, Any] | None = None,
+) -> float:
+    """Compute Stage 3 composite importance score: significance_score + min(outlet_count, 6) * 0.25."""
+    cluster_obj = cand_cluster or {}
+    raw_outlets = (
+        cluster_obj.get("open_rss_outlet_count")
+        or cluster_obj.get("outlet_count")
+        or len(_citable_items(cluster_obj))
+        or cand_res.get("outlet_count")
+        or 0
+    )
+    outlet_count = max(0, int(raw_outlets))
+    sig_score = float(cand_res.get("significance_score", 0))
+    return sig_score + min(outlet_count, 6) * 0.25
+
+
+def select_clusters_for_stage3(
+    candidates: Sequence[dict[str, Any]],
+    clusters_by_id: Mapping[str, dict[str, Any]] | None = None,
+    *,
+    max_stories: int = MAX_LIVE_STORIES_PER_RUN,
+    min_per_lane: int = MIN_QUOTA_PER_LANE,
+    max_per_lane: int = MAX_QUOTA_PER_LANE,
+    max_per_region: int = MAX_STORIES_PER_PRIMARY_REGION,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, int]]:
+    """2-pass Stage 3 selector:
+    Pass 1: Reserve up to `min_per_lane` (2) highest-scoring stories per lane (`sports`, `markets`, `tech`, `geopolitics`).
+    Pass 2: Fill remaining slots up to `max_stories` (20, including unused rollover slots) strictly by composite score,
+            enforcing `lane_counts[lane] < max_per_lane` (5) and exempting `sports` from `max_per_region`.
+    """
+    cluster_map = clusters_by_id or {}
+    lane_counts: dict[str, int] = {lane: 0 for lane in STAGE3_LANES}
+    dropped: list[dict[str, str]] = []
+    if not candidates or max_stories <= 0:
+        logger.info(
+            "Selected 0 clusters: sports=0, markets=0, tech=0, geopolitics=0"
+        )
+        return [], dropped, lane_counts
+
+    enriched: list[tuple[float, int, str, str, dict[str, Any]]] = []
+    for idx, cand_res in enumerate(candidates):
+        cid = str(cand_res.get("cluster_id") or f"cand_{idx}")
+        cand_cluster = cluster_map.get(cid, cand_res)
+        lane = str(
+            cand_cluster.get("lane")
+            or cand_res.get("lane")
+            or classify_cluster_lane(
+                cand_cluster.get("items", []),
+                cand_cluster.get("headline_candidates"),
+                cand_res.get("primary_domains") or cand_cluster.get("domains"),
+            )
+        )
+        if lane not in lane_counts:
+            lane = "geopolitics"
+        primary_region = infer_primary_story_region(
+            cand_cluster,
+            cand_res.get("primary_regions") or cand_cluster.get("regions"),
+        )
+        comp_score = compute_cluster_composite_score(cand_res, cand_cluster)
+        enriched.append((comp_score, -idx, lane, primary_region, cand_res))
+
+    # Order strictly by composite importance score descending (tie-breaking on input order)
+    enriched.sort(key=lambda entry: (entry[0], float(entry[4].get("significance_score", 0)), entry[1]), reverse=True)
+
+    selected: list[dict[str, Any]] = []
+    selected_idx: set[int] = set()
+    region_counts: dict[str, int] = {}
+
+    def _region_ok(lane: str, reg: str) -> bool:
+        if lane == "sports":
+            return True
+        if not reg or reg == "GLOBAL" or max_per_region <= 0:
+            return True
+        return region_counts.get(reg, 0) < max_per_region
+
+    def _can_select(pos: int, cap_for_lane: int) -> bool:
+        if pos in selected_idx or len(selected) >= max_stories:
+            return False
+        _comp, _tie, lane, reg, _res = enriched[pos]
+        if lane_counts.get(lane, 0) >= min(cap_for_lane, max_per_lane):
+            return False
+        return _region_ok(lane, reg)
+
+    def _record_select(pos: int) -> None:
+        _comp, _tie, lane, reg, res = enriched[pos]
+        selected.append(res)
+        selected_idx.add(pos)
+        lane_counts[lane] = lane_counts.get(lane, 0) + 1
+        if lane != "sports" and reg and reg != "GLOBAL":
+            region_counts[reg] = region_counts.get(reg, 0) + 1
+
+    # Pass 1: Reserve up to `min_per_lane` (2) highest-scoring stories per lane (up to 8 guaranteed slots)
+    for target_lane in STAGE3_LANES:
+        for pos, (_comp, _tie, lane, _reg, _res) in enumerate(enriched):
+            if len(selected) >= max_stories or lane_counts[target_lane] >= min(min_per_lane, max_per_lane):
+                break
+            if lane == target_lane and _can_select(pos, min_per_lane):
+                _record_select(pos)
+
+    # Pass 2: Fill remaining slots (including unused rollover slots) strictly by composite score with max_per_lane cap
+    for pos in range(len(enriched)):
+        if len(selected) >= max_stories:
+            break
+        if _can_select(pos, max_per_lane):
+            _record_select(pos)
+
+    for pos, (comp, _tie, lane, reg, cand_res) in enumerate(enriched):
+        if pos in selected_idx:
+            continue
+        cid = str(cand_res.get("cluster_id") or f"cand_{pos}")
+        if lane_counts.get(lane, 0) >= max_per_lane:
+            dropped.append(
+                {
+                    "cluster_id": cid,
+                    "reason": "lane_cap",
+                    "detail": f"Lane '{lane}' capped at max {max_per_lane} briefings per run (composite={comp:.2f}).",
+                }
+            )
+        elif not _region_ok(lane, reg):
+            dropped.append(
+                {
+                    "cluster_id": cid,
+                    "reason": "region_cap",
+                    "detail": f"Primary region {reg} capped at max {max_per_region} non-sports briefings per run (lane={lane}).",
+                }
+            )
+        else:
+            dropped.append(
+                {
+                    "cluster_id": cid,
+                    "reason": "per_run_cap",
+                    "detail": f"Exceeded max_stories={max_stories} after 2-pass composite selection (lane={lane}, composite={comp:.2f}).",
+                }
+            )
+
+    logger.info(
+        "Selected %d clusters: sports=%d, markets=%d, tech=%d, geopolitics=%d",
+        len(selected),
+        lane_counts["sports"],
+        lane_counts["markets"],
+        lane_counts["tech"],
+        lane_counts["geopolitics"],
+    )
+    return selected, dropped, lane_counts
+
+
 def select_stage3_publish_queue(
     all_publish_results: list[dict[str, Any]],
     clusters_by_id: Mapping[str, dict[str, Any]],
     *,
     max_stories: int = MAX_LIVE_STORIES_PER_RUN,
+    min_per_lane: int = MIN_QUOTA_PER_LANE,
+    max_per_lane: int = MAX_QUOTA_PER_LANE,
     max_per_region: int = MAX_STORIES_PER_PRIMARY_REGION,
     recent_articles: Sequence[Mapping[str, Any]] | None = None,
     use_embeddings: bool = True,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Deduplicate against 48h history & sibling breaking-event clusters (cosine > 0.72 / entity overlap), reserve domain + global slots, enforce max-2-per-region cap, and log every drop."""
+    """Deduplicate against 48h history & sibling breaking-event clusters (cosine > 0.72 / entity overlap), then run 2-pass lane-capped selection."""
     dropped: list[dict[str, str]] = []
     if not all_publish_results:
         return [], dropped
@@ -851,8 +1031,10 @@ def select_stage3_publish_queue(
     sorted_candidates = sorted(
         all_publish_results,
         key=lambda r: (
+            compute_cluster_composite_score(
+                r, clusters_by_id.get(str(r.get("cluster_id")), {})
+            ),
             int(r.get("significance_score", 0)),
-            len(_citable_items(clusters_by_id.get(str(r.get("cluster_id")), {}))),
         ),
         reverse=True,
     )
@@ -918,7 +1100,7 @@ def select_stage3_publish_queue(
         after_recent_indices = list(range(len(sorted_candidates)))
 
     # 2. Deduplicate/merge sibling breaking-news clusters within the current run
-    surviving_entries: list[tuple[str, str, dict[str, Any]]] = []
+    surviving_candidates: list[dict[str, Any]] = []
     surviving_orig_indices: list[int] = []
 
     if after_recent_indices:
@@ -964,103 +1146,19 @@ def select_stage3_publish_queue(
                 )
                 continue
 
-            lane = str(
-                cand_cluster.get("lane")
-                or classify_cluster_lane(
-                    cand_cluster.get("items", []),
-                    cand_cluster.get("headline_candidates"),
-                    cand_res.get("primary_domains"),
-                )
-            )
-            primary_region = infer_primary_story_region(
-                cand_cluster,
-                cand_res.get("primary_regions"),
-            )
-            surviving_entries.append((lane, primary_region, cand_res))
+            surviving_candidates.append(cand_res)
             surviving_orig_indices.append(orig_i)
 
-    # 3. Allocate domain-balanced + geographically balanced slots with strict max_per_region cap
-    selected: list[dict[str, Any]] = []
-    selected_idx: set[int] = set()
-    region_counts: dict[str, int] = {}
-
-    def _can_take(idx: int) -> bool:
-        if idx in selected_idx or len(selected) >= max_stories:
-            return False
-        _lane, reg, _res = surviving_entries[idx]
-        if reg and reg != "GLOBAL" and region_counts.get(reg, 0) >= max_per_region:
-            return False
-        return True
-
-    def _take(idx: int) -> None:
-        _lane, reg, res = surviving_entries[idx]
-        selected.append(res)
-        selected_idx.add(idx)
-        if reg and reg != "GLOBAL":
-            region_counts[reg] = region_counts.get(reg, 0) + 1
-
-    def _take_matching(predicate: Callable[[str, str], bool], limit: int) -> int:
-        taken = 0
-        for idx, (lane, reg, _res) in enumerate(surviving_entries):
-            if taken >= limit or len(selected) >= max_stories:
-                break
-            if _can_take(idx) and predicate(lane, reg):
-                _take(idx)
-                taken += 1
-        return taken
-
-    if max_stories >= 7:
-        # Production 8-story target mix:
-        # Sports (1-2), Business/Markets (2), Tech/AI (1-2), and Global Regions outside US/RU_UA (3+)
-        _take_matching(lambda lane, _reg: lane == "sports", 2)
-        _take_matching(lambda lane, _reg: lane == "markets", 2)
-        _take_matching(lambda lane, _reg: lane == "tech", 1)
-        _take_matching(
-            lambda lane, reg: lane == "geopolitics" and reg not in {"US", "RU_UA"},
-            3,
-        )
-        # Offer a 2nd Tech/AI slot whenever capacity remains, then global regions, then general rank
-        _take_matching(lambda lane, _reg: lane == "tech", 1)
-        _take_matching(lambda _lane, reg: reg not in {"US", "RU_UA", "GLOBAL"}, max_stories)
-    else:
-        # Compact cap mode (e.g. tight test caps <= 6): protect Sports, Tech, Markets, then Geopolitics
-        _take_matching(lambda lane, _reg: lane == "sports", STAGE3_LANE_QUOTAS["sports"])
-        _take_matching(lambda lane, _reg: lane == "tech", 1)
-        _take_matching(lambda lane, _reg: lane == "markets", 1)
-        _take_matching(
-            lambda lane, reg: lane == "geopolitics" and reg not in {"US", "RU_UA"},
-            2,
-        )
-
-    # Final fill up to max_stories by overall significance rank while strictly enforcing max_per_region
-    for idx in range(len(surviving_entries)):
-        if len(selected) >= max_stories:
-            break
-        if _can_take(idx):
-            _take(idx)
-
-    selected_ids = {str(r["cluster_id"]) for r in selected}
-    for lane, reg, cand_res in surviving_entries:
-        cid = str(cand_res["cluster_id"])
-        if cid in selected_ids:
-            continue
-        if reg and reg != "GLOBAL" and region_counts.get(reg, 0) >= max_per_region:
-            dropped.append(
-                {
-                    "cluster_id": cid,
-                    "reason": "region_cap",
-                    "detail": f"Primary region {reg} capped at max {max_per_region} briefings per run (lane={lane}).",
-                }
-            )
-        else:
-            dropped.append(
-                {
-                    "cluster_id": cid,
-                    "reason": "per_run_cap",
-                    "detail": f"Exceeded max_stories={max_stories} after domain-balanced slot allocation (lane={lane}, region={reg}).",
-                }
-            )
-
+    # 3. 2-pass lane-reserved + composite-ranked selection (min 2/lane, max 5/lane, up to 20 total)
+    selected, cap_dropped, _lane_counts = select_clusters_for_stage3(
+        surviving_candidates,
+        clusters_by_id,
+        max_stories=max_stories,
+        min_per_lane=min_per_lane,
+        max_per_lane=max_per_lane,
+        max_per_region=max_per_region,
+    )
+    dropped.extend(cap_dropped)
     return selected, dropped
 
 
@@ -1117,7 +1215,9 @@ def run_stage3(
     stories_output: list[dict[str, Any]] = []
     all_rejected: list[dict[str, Any]] = []
 
-    for res in publish_results:
+    for cluster_idx, res in enumerate(publish_results):
+        if not dry_run and cluster_idx > 0:
+            time.sleep(STAGE3_CLUSTER_PACING_S)
         cluster_id = res["cluster_id"]
         cluster = clusters_by_id.get(cluster_id, {"cluster_id": cluster_id, "items": []})
         story_start = time.perf_counter()
@@ -1312,13 +1412,13 @@ def main() -> None:
         "--max-stories",
         type=int,
         default=MAX_LIVE_STORIES_PER_RUN,
-        help="Max domain-balanced stories to synthesize per run (default: 8)",
+        help="Max domain-balanced stories to synthesize per run (default: 20)",
     )
     parser.add_argument(
         "--max-per-region",
         type=int,
         default=MAX_STORIES_PER_PRIMARY_REGION,
-        help="Max briefings per primary region per run (default: 2)",
+        help="Max non-sports briefings per primary region per run (default: 4)",
     )
     args = parser.parse_args()
 
