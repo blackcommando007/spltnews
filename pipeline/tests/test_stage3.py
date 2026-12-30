@@ -288,3 +288,17 @@ def test_event_clustering_and_citation_source_url_preservation() -> None:
     validated = Briefing.model_validate(normalized)
     assert not validated.story_id.startswith("mock_")
     assert validated.word_count_total == validated.computed_word_count
+
+    from pipeline.db_writer import normalize_supabase_key, normalize_supabase_url
+
+    assert (
+        normalize_supabase_url(
+            "[https://zmwijpgrnbvpvsfvbths.supabase.co](https://zmwijpgrnbvpvsfvbths.supabase.co/)"
+        )
+        == "https://zmwijpgrnbvpvsfvbths.supabase.co"
+    )
+    assert (
+        normalize_supabase_url("[https://zmwijpgrnbvpvsfvbths.supabase.co/rest/v1]")
+        == "https://zmwijpgrnbvpvsfvbths.supabase.co"
+    )
+    assert normalize_supabase_key("`sb_secret_abc123`") == "sb_secret_abc123"

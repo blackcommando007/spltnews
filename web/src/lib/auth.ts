@@ -79,12 +79,23 @@ export function normalizeSupabaseUrl(rawUrl: string | undefined | null): string 
   if (!rawUrl) return "";
   let cleaned = rawUrl
     .trim()
-    .replace(/^['"]+|['"]+$/g, "")
+    .replace(/^['"`]+|['"`]+$/g, "")
     .trim()
     .replace(/^(?:NEXT_PUBLIC_)?SUPABASE_URL\s*=\s*/i, "")
-    .trim()
-    .replace(/^['"]+|['"]+$/g, "")
     .trim();
+
+  // Heal accidental Markdown links or bracketed URLs, e.g. "[https://xyz.supabase.co](https://xyz.supabase.co)" or "[https://xyz.supabase.co]"
+  const mdMatch = cleaned.match(/\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i);
+  if (mdMatch?.[1]) {
+    cleaned = mdMatch[1].trim();
+  } else {
+    const embeddedUrl = cleaned.match(/https?:\/\/[^\s\]<>()"'`]+/i);
+    if (embeddedUrl?.[0]) {
+      cleaned = embeddedUrl[0].trim();
+    }
+  }
+
+  cleaned = cleaned.replace(/^[\[\]<>()"'`]+|[\[\]<>()"'`]+$/g, "").trim();
 
   if (!cleaned) return "";
 
@@ -124,11 +135,11 @@ export function normalizeSupabaseAnonKey(
   if (!rawKey) return "";
   return rawKey
     .trim()
-    .replace(/^['"]+|['"]+$/g, "")
+    .replace(/^[\[\]<>()"'`]+|[\[\]<>()"'`]+$/g, "")
     .trim()
     .replace(/^(?:NEXT_PUBLIC_)?SUPABASE_(?:ANON|PUBLISHABLE)_KEY\s*=\s*/i, "")
     .trim()
-    .replace(/^['"]+|['"]+$/g, "")
+    .replace(/^[\[\]<>()"'`]+|[\[\]<>()"'`]+$/g, "")
     .trim();
 }
 

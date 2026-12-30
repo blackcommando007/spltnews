@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from urllib import error as urlerror
@@ -38,6 +39,62 @@ def load_local_dotenv(dotenv_path: Path = DOTENV_PATH) -> None:
         value = value.strip().strip("'").strip('"')
         if key and key not in os.environ and value:
             os.environ[key] = value
+
+
+def normalize_supabase_url(raw: str | None) -> str:
+    """Normalize SUPABASE_URL, healing accidental Markdown links, brackets, quotes, or /rest/v1 suffixes."""
+    if not raw:
+        return ""
+    cleaned = raw.strip()
+    cleaned = re.sub(
+        r"^(?:NEXT_PUBLIC_)?SUPABASE_URL\s*=\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    md_match = re.search(r"\[[^\]]*\]\((https?://[^)\s]+)\)", cleaned, flags=re.IGNORECASE)
+    if md_match:
+        cleaned = md_match.group(1).strip()
+    else:
+        embedded = re.search(r"https?://[^\s\]<>()\"'`]+", cleaned, flags=re.IGNORECASE)
+        if embedded:
+            cleaned = embedded.group(0).strip()
+
+    cleaned = cleaned.strip("[]<>()'\"` \t\r\n").rstrip("/")
+    if not cleaned:
+        return ""
+
+    if not re.match(r"^https?://", cleaned, flags=re.IGNORECASE):
+        if re.match(r"^[a-z0-9]{20}$", cleaned, flags=re.IGNORECASE):
+            cleaned = f"https://{cleaned.lower()}.supabase.co"
+        else:
+            cleaned = f"https://{cleaned}"
+
+    cleaned = re.sub(
+        r"/(?:rest|auth|storage|functions|graphql)/v1(?:/.*)?$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.rstrip("/")
+
+
+def normalize_supabase_key(raw: str | None) -> str:
+    """Normalize SUPABASE_SERVICE_KEY, stripping accidental quotes, backticks, or KEY= prefixes."""
+    if not raw:
+        return ""
+    cleaned = raw.strip()
+    cleaned = re.sub(
+        r"^(?:NEXT_PUBLIC_)?SUPABASE_(?:SERVICE_ROLE_|SERVICE_|ANON_|PUBLISHABLE_)?KEY\s*=\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    md_match = re.search(r"\[([^\]]+)\]\([^)]*\)", cleaned)
+    if md_match and not md_match.group(1).startswith("http"):
+        cleaned = md_match.group(1)
+    return cleaned.strip("[]<>()'\"` \t\r\n")
 
 
 def build_supabase_headers(
@@ -305,8 +362,10 @@ def write_to_supabase(
     _assert_lean_payload(records)
     counts = {table: len(rows) for table, rows in records.items()}
 
-    supabase_url = os.getenv("SUPABASE_URL")
-    supabase_key = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    supabase_url = normalize_supabase_url(os.getenv("SUPABASE_URL"))
+    supabase_key = normalize_supabase_key(
+        os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    )
 
     if dry_run or not supabase_url or not supabase_key:
         mode = "dry_run" if dry_run else "skipped_missing_env"

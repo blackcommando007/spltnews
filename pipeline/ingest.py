@@ -628,6 +628,11 @@ def build_candidate_clusters(
 
         if len(seen_outlets) >= 2:
             assigned.update(members)
+            # Absorb overflow articles on the same mega-event so remaining cluster
+            # slots cover distinct global news topics rather than sibling sub-clusters.
+            for extra_j in candidates:
+                if extra_j not in assigned and sim_matrix[seed][extra_j] >= 0.56:
+                    assigned.add(extra_j)
             pair_sims = [
                 sim_matrix[a][b]
                 for idx_a, a in enumerate(members)

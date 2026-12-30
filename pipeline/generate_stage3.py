@@ -728,7 +728,29 @@ def run_stage3(
         reverse=True,
     )
     if not dry_run:
-        publish_results = publish_results[:MAX_LIVE_STORIES_PER_RUN]
+        deduped_publish: list[dict[str, Any]] = []
+        seen_topic_tokens: list[set[str]] = []
+        for cand_res in publish_results:
+            cand_cluster = clusters_by_id.get(cand_res["cluster_id"], {})
+            cand_text = " ".join(cand_cluster.get("headline_candidates", [])[:3])
+            cand_tokens = {
+                w
+                for w in re.findall(r"[a-z0-9]{4,}", cand_text.lower())
+                if w not in {"after", "amid", "says", "said", "over", "with", "from", "that", "this", "news"}
+            }
+            is_same_topic = any(
+                len(cand_tokens & prev) / max(1, min(len(cand_tokens), len(prev))) >= 0.45
+                for prev in seen_topic_tokens
+                if cand_tokens and prev
+            )
+            if is_same_topic:
+                continue
+            if cand_tokens:
+                seen_topic_tokens.append(cand_tokens)
+            deduped_publish.append(cand_res)
+            if len(deduped_publish) >= MAX_LIVE_STORIES_PER_RUN:
+                break
+        publish_results = deduped_publish
 
     nli_gate = NLIGate(mock_mode=(mock_nli or dry_run))
     stories_output: list[dict[str, Any]] = []
