@@ -2,17 +2,42 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  DebateActionMode,
   DebateFacetsContext,
   DebateHistoryMessage,
   DebateMindMap,
   DebateTurnResponse,
+  DebateVerdict,
   StakeholderVoice,
 } from "@/app/api/debate/route";
+import { MAX_DEBATE_TURNS, formatStakeholderName } from "@/lib/stakeholders";
 
 const STORAGE_KEY = "spltnews_roundtable_v1";
 const OPEN_DEBATE_EVENT = "spltnews-open-debate-room";
 export const DEBATE_ROOM_HASH_ID = "roundtable-debate-room";
-const MAX_TURNS = 5;
+const MAX_TURNS = MAX_DEBATE_TURNS;
+
+const ACTION_BUTTONS: {
+  mode: DebateActionMode;
+  label: string;
+  message: string;
+}[] = [
+  {
+    mode: "steelman",
+    label: "Steelman them",
+    message: "Give me the strongest case for the other side.",
+  },
+  {
+    mode: "demand_proof",
+    label: "Demand proof",
+    message: "What is the weakest claim here, and what proves it?",
+  },
+  {
+    mode: "pick_side",
+    label: "Pick a side",
+    message: "Make two stakeholders clash and make me choose.",
+  },
+];
 
 export interface TranscriptExchange {
   turn: number;
@@ -27,6 +52,7 @@ interface StoredStoryDebate {
   exchanges: TranscriptExchange[];
   mindMap: DebateMindMap;
   updatedAt: string;
+  verdict?: DebateVerdict | null;
 }
 
 type RoundtableStorageMap = Record<string, StoredStoryDebate>;
@@ -78,6 +104,8 @@ function loadStoryDebate(storyId: string): StoredStoryDebate {
             }
           : EMPTY_MIND_MAP,
       updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+      verdict:
+        entry.verdict && typeof entry.verdict === "object" ? entry.verdict : null,
     };
   } catch {
     return empty;
@@ -98,38 +126,9 @@ function saveStoryDebate(storyId: string, state: StoredStoryDebate): void {
   }
 }
 
-export function formatStakeholderName(raw: string): string {
-  const cleaned = raw.trim();
-  if (!cleaned) return "Industry & Analysts";
-
-  const lower = cleaned.toLowerCase();
-  if (
-    lower.includes("regulator") ||
-    lower.includes("policymaker") ||
-    lower.includes("policy maker")
-  ) {
-    return "Policy Makers";
-  }
-  if (lower.includes("student") && lower.includes("worker")) {
-    return "Students & Young Workers";
-  }
-  if (lower.includes("student")) {
-    return "Students";
-  }
-  if (
-    (lower.includes("firm") || lower.includes("employer")) &&
-    lower.includes("investor")
-  ) {
-    return "Employers & Investors";
-  }
-  if (lower.includes("expert") || lower.includes("auditor")) {
-    return "Independent Auditors";
-  }
-  if (lower.includes("household") || lower.includes("entry-level")) {
-    return "Young Workers & Households";
-  }
-
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+function firstSentence(text: string): string {
+  const match = text.trim().match(/^[^.!?]+[.!?]/);
+  return (match ? match[0] : text).trim();
 }
 
 function getAvatarInitials(name: string): string {
@@ -194,26 +193,26 @@ export function deriveDebateStarters(context: DebateFacetsContext): string[] {
     const f1 = context.facets[0];
     const f2 = context.facets[1];
     starters.push(
-      `${formatStakeholderName(f1.stakeholder)} have the stronger case: ${f1.stance_summary}`
+      `${formatStakeholderName(f1.stakeholder)} have the stronger case here.`
     );
     starters.push(
-      `We are overlooking ${formatStakeholderName(f2.stakeholder).toLowerCase()}: ${f2.stance_summary}`
+      `We are not giving ${formatStakeholderName(f2.stakeholder)} enough weight.`
     );
   } else if (context.facets.length === 1) {
     const f1 = context.facets[0];
     starters.push(
-      `${formatStakeholderName(f1.stakeholder)} make the most compelling argument: ${f1.stance_summary}`
+      `${formatStakeholderName(f1.stakeholder)} make the most compelling argument.`
     );
   }
 
   if (context.facets.length >= 3) {
     const f3 = context.facets[2];
     starters.push(
-      `${formatStakeholderName(f3.stakeholder)} take the most realistic view: ${f3.stance_summary}`
+      `${formatStakeholderName(f3.stakeholder)} have the most realistic view.`
     );
   } else if (context.disagreements && context.disagreements.length > 0) {
     starters.push(
-      `On "${context.disagreements[0]}", moving quickly matters more than waiting for tighter rules.`
+      `On this point, moving quickly matters more than waiting: ${firstSentence(context.disagreements[0])}`
     );
   }
 
@@ -228,9 +227,7 @@ export function deriveDebateStarters(context: DebateFacetsContext): string[] {
     starters.push(item);
   }
 
-  return starters
-    .slice(0, 3)
-    .map((s) => (s.length > 175 ? `${s.slice(0, 172).trimEnd()}...` : s));
+  return starters.slice(0, 3);
 }
 
 export function triggerOpenDebateRoom(): void {
@@ -284,7 +281,7 @@ export function JoinDebateCtaBanner({
               aria-hidden="true"
               className="h-1.5 w-1.5 rounded-full bg-emerald-400"
             />
-            5-Turn Live Newsroom Chat
+            6-Turn Live Newsroom Chat
           </span>
           {previewVoices.length > 0 && (
             <span className="text-xs text-slate-300">
@@ -403,12 +400,26 @@ export function RoundtableDrawer({
 
   const isCapped = debateState.turnsUsed >= MAX_TURNS;
 
-  async function submitTurn(premiseText: string) {
+  const stakeholderPills = useMemo(() => {
+    const seen = new Set<string>();
+    return facetsContext.facets
+      .map((f) => ({ raw: f.stakeholder, label: formatStakeholderName(f.stakeholder) }))
+      .filter((p) => {
+        if (seen.has(p.label)) return false;
+        seen.add(p.label);
+        return true;
+      });
+  }, [facetsContext]);
+
+  async function submitTurn(
+    premiseText: string,
+    opts: { requestedStakeholder?: string; actionMode?: DebateActionMode } = {}
+  ) {
     const trimmed = premiseText.trim();
     if (!trimmed || loading) return;
 
     if (debateState.turnsUsed >= MAX_TURNS) {
-      setErrorMsg("You have completed all 5 turns for this story.");
+      setErrorMsg(`You have completed all ${MAX_TURNS} turns for this story.`);
       return;
     }
 
@@ -437,6 +448,10 @@ export function RoundtableDrawer({
           user_message: trimmed,
           facets_context: facetsContext,
           mind_map: debateState.mindMap,
+          ...(opts.requestedStakeholder
+            ? { requested_stakeholder: opts.requestedStakeholder }
+            : {}),
+          ...(opts.actionMode ? { action_mode: opts.actionMode } : {}),
         }),
       });
 
@@ -448,7 +463,7 @@ export function RoundtableDrawer({
         };
         setDebateState(cappedState);
         saveStoryDebate(storyId, cappedState);
-        setErrorMsg("All 5 turns have been used for this story.");
+        setErrorMsg(`All ${MAX_TURNS} turns have been used for this story.`);
         return;
       }
 
@@ -471,11 +486,15 @@ export function RoundtableDrawer({
         socraticQuestion: data.socratic_question,
       };
 
+      const countsTowardCap = data.counts_toward_cap !== false;
       const nextState: StoredStoryDebate = {
-        turnsUsed: Math.min(MAX_TURNS, data.turn),
+        turnsUsed: countsTowardCap
+          ? Math.min(MAX_TURNS, data.turn)
+          : debateState.turnsUsed,
         exchanges: [...debateState.exchanges, newExchange],
         mindMap: data.mind_map ?? debateState.mindMap,
         updatedAt: new Date().toISOString(),
+        verdict: data.verdict ?? debateState.verdict ?? null,
       };
 
       setDebateState(nextState);
@@ -497,6 +516,39 @@ export function RoundtableDrawer({
   function handleFormSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     void submitTurn(draft);
+  }
+
+  function summonStakeholder(pill: { raw: string; label: string }) {
+    const text = draft.trim() || `Over to ${pill.label}: where do you stand on this?`;
+    void submitTurn(text, { requestedStakeholder: pill.raw });
+  }
+
+  function runActionMode(btn: (typeof ACTION_BUTTONS)[number]) {
+    void submitTurn(draft.trim() || btn.message, { actionMode: btn.mode });
+  }
+
+  const [copied, setCopied] = useState(false);
+  async function copyVerdict() {
+    const v = debateState.verdict;
+    if (!v) return;
+    const text = [
+      `My SPLTNEWS Roundtable verdict: ${v.badge}`,
+      `Story: ${facetsContext.headline}`,
+      `Strongest point: ${v.strongest_point}`,
+      `Blind spot: ${v.blind_spot}`,
+      `Stance: ${v.stance_shift}`,
+    ].join("\n");
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "SPLTNEWS Roundtable verdict", text });
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // User dismissed the share sheet or clipboard unavailable.
+    }
   }
 
   const openingPrompt =
@@ -614,8 +666,8 @@ export function RoundtableDrawer({
             )}
 
             {/* Chat Exchanges */}
-            {debateState.exchanges.map((ex) => (
-              <div key={ex.turn} className="space-y-3.5">
+            {debateState.exchanges.map((ex, exIdx) => (
+              <div key={`${ex.turn}-${exIdx}`} className="space-y-3.5">
                 {/* Right Side: User Message Bubble */}
                 <div className="flex flex-col items-end">
                   <div className="mb-1 pr-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
@@ -731,6 +783,47 @@ export function RoundtableDrawer({
             )}
 
             <div ref={threadEndRef} />
+
+            {/* End-of-Debate Verdict Card */}
+            {debateState.verdict && isCapped && (
+              <div className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-white to-indigo-50/70 p-4 shadow-xs sm:p-5 dark:border-indigo-900/70 dark:from-zinc-900 dark:to-indigo-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold tracking-wider text-indigo-700 uppercase dark:text-indigo-300">
+                    Debate Verdict
+                  </div>
+                  <span className="rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white dark:bg-indigo-500">
+                    {debateState.verdict.badge}
+                  </span>
+                </div>
+                <dl className="mt-3 space-y-2.5 text-[13px] leading-relaxed text-zinc-800 dark:text-zinc-200">
+                  <div>
+                    <dt className="text-[11px] font-semibold text-zinc-500 uppercase dark:text-zinc-400">
+                      Strongest point
+                    </dt>
+                    <dd>{debateState.verdict.strongest_point}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-semibold text-zinc-500 uppercase dark:text-zinc-400">
+                      Blind spot
+                    </dt>
+                    <dd>{debateState.verdict.blind_spot}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] font-semibold text-zinc-500 uppercase dark:text-zinc-400">
+                      Stance shift
+                    </dt>
+                    <dd>{debateState.verdict.stance_shift}</dd>
+                  </div>
+                </dl>
+                <button
+                  type="button"
+                  onClick={() => void copyVerdict()}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+                >
+                  {copied ? "Copied" : "Copy / Share"}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Optional Collapsible "Key Points Covered" Pill Bar */}
@@ -782,9 +875,9 @@ export function RoundtableDrawer({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300">
                 <span>
                   <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    5 of 5 turns complete.
+                    {MAX_TURNS} of {MAX_TURNS} turns complete.
                   </strong>{" "}
-                  Each story debate wraps at five turns to keep arguments tight
+                  Each story debate wraps at {MAX_TURNS} turns to keep arguments tight
                   and grounded in reporting.
                 </span>
                 <span className="font-medium text-zinc-400">
@@ -793,6 +886,37 @@ export function RoundtableDrawer({
               </div>
             ) : (
               <form onSubmit={handleFormSubmit} className="space-y-1.5">
+                {stakeholderPills.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                    <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Summon:
+                    </span>
+                    {stakeholderPills.map((pill) => (
+                      <button
+                        key={pill.label}
+                        type="button"
+                        disabled={loading}
+                        onClick={() => summonStakeholder(pill)}
+                        className="rounded-full border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 transition-colors hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-indigo-950/40"
+                      >
+                        + {pill.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  {ACTION_BUTTONS.map((btn) => (
+                    <button
+                      key={btn.mode}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => runActionMode(btn)}
+                      className="rounded-full bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     ref={inputRef}

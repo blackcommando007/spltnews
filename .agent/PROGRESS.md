@@ -1,6 +1,7 @@
 # Progress Log (`PROGRESS.md`)
 
 ## Current Phase
+- **Phase G.4 (LLM Lane Judge, Negative Geopolitics Rule & Sports Drought Fix):** [DONE] (2026-12-31)
 - **Phase G.3 (20-Story Stage 3 Cap, 2-Pass Min-2/Max-5 Per-Lane Selector, 40-Cluster Candidate Pool & 100-Min Workflow Timeout):** [DONE] (2026-12-30)
 - **Phase G.2 (104-Feed Global/Sports/Radar Registry, >0.72 Breaking-Event Dedup, 1-Outlet Verified Sports Fallback & Max-2-Per-Region Geographic Balance):** [DONE] (2026-12-30)
 - **Phase G.1 (Domain-Balanced Sports/Tech/Macro Slots, 8-Story Cap, 1-Line Drop Telemetry & Off-Peak `:17` Cron):** [DONE] (2026-12-30)
@@ -14,6 +15,14 @@
 - **Phase 6 (The Roundtable Co-STORM Debate Room + TWTW 10-Q Weekly Quiz):** [DONE] (2026-12-29)
 
 ## Completed
+- **Phase G.4 — LLM Lane Judge, Negative Geopolitics Rule & Sports Drought Fix:**
+  - New `pipeline/lane_judge.py` + `LaneClassification`/`PrimaryLane` in `pipeline/models.py`: 7 lanes (Sports, Tech, Business & Markets, Geopolitics, Climate & Science, Culture & Entertainment, Current Affairs), routed via `lib/model_router.py`, fallback = `Current Affairs` (never Geopolitics), Pydantic rejects Geopolitics without `is_state_geopolitics`, deterministic guard overrides rogue LLM Geopolitics tags. Runs in Stage 1 (`score_cluster`) and as final gate `verify_briefing_lane_gate()` in Stage 3 before upsert.
+  - `ingest.py`: `classify_cluster_lane`/`derive_cluster_domains` no longer inherit feed-level `Geopolitics` or default to it; expanded F1 paddock (Horner), Boxing Day/Test cricket, PL, NBA keywords; RSS `content:encoded` merged to reduce <250w stub drops; per-candidate `sports_diagnostics` drop reasons (stale, stub, duplicate, quota, crowded-out) in `sample_clusters.json`.
+  - `prompt_templates.md`: Sports-specific Stage 1 rubric + Negative Geopolitics rule in Stage 1/3 prompts.
+  - `generate_stage3.py`: `SPORTS_MIN_QUOTA = 4` (Pass 1B), extended lanes (climate/culture/current_affairs), `[sports-drop]` telemetry + `sports_diagnostics` in output.
+  - Frontend: `taxonomy.ts` / `BriefingVisualHeader.tsx` support new lanes, fallback `current-affairs`.
+  - SQL backfill: `supabase/migrations/004_backfill_mistagged_lanes.sql` (run in Supabase SQL Editor).
+  - Verified: `.venv/bin/pytest pipeline/tests/ -q` -> 26 passed (new `test_lane_judge_and_sports.py`); `tsc --noEmit` clean.
 - **Phase G.3 — 20-Story Stage 3 Cap, 2-Pass Min-2/Max-5 Per-Lane Selector, 40-Cluster Candidate Pool & 100-Min Timeout:**
   - Raised GitHub Actions `ingest` job `timeout-minutes` to `100` in `.github/workflows/ingest.yml` and set `MIN_CALL_INTERVAL_S = 4.9` in `lib/model_router.py` plus `time.sleep(1.5)` inter-cluster pacing in `pipeline/generate_stage3.py`.
   - Raised `MAX_CANDIDATE_CLUSTERS = 40` (`LANE_CANDIDATE_QUOTAS = {"sports": 12, "markets": 8, "tech": 8, "geopolitics": 12}`) in `pipeline/ingest.py` and exempted `sports` clusters from regional caps so busy NBA / European football morning slates are never truncated before Stage 1 scoring or Stage 3 synthesis.
@@ -51,5 +60,6 @@
   - `next build web --webpack` -> all 14 static/SSG routes (`/`, `/facets/[story_id]`, `/games/clusters`, `/games/clusters/new`, `/games/twtw`, `/games/twtw/new`, `/login`, `/signup`) compile with `Revalidate: 6h`, and `/api/debate` compiles cleanly.
 
 ## Exact Next Steps
+- **Run `supabase/migrations/004_backfill_mistagged_lanes.sql`** in Supabase SQL Editor, then trigger `ingest.yml` and inspect `sports_diagnostics` in logs.
 - **Run `supabase/migrations/003_auth_games_admin.sql` in Supabase SQL Editor** (if not yet executed) and promote your account via `UPDATE public.profiles SET role = 'admin' WHERE email = '<your-email>';`.
 - **Start a fresh chat for Phase 7 (FYP 4-Tier Ablations, Co-STORM Harness & QLoRA/DPO Scripts)** — live 6-hour RSS ingestion (`0 */6 * * *`) and Vercel production frontend are now fully active on `main`.

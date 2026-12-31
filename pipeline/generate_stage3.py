@@ -30,14 +30,25 @@ from urllib import request as urlrequest
 logger = logging.getLogger(__name__)
 MAX_LIVE_STORIES_PER_RUN = 20
 MIN_QUOTA_PER_LANE = 2
+SPORTS_MIN_QUOTA = 4
 MAX_QUOTA_PER_LANE = 5
 MAX_STORIES_PER_PRIMARY_REGION = 4
 STAGE3_CLUSTER_PACING_S = 1.5
 RECENT_DEDUP_HOURS = 48
 STAGE3_DEDUP_COSINE = 0.72
 STAGE3_LANES: tuple[str, ...] = ("sports", "markets", "tech", "geopolitics")
+STAGE3_EXTENDED_LANES: tuple[str, ...] = (
+    "sports",
+    "markets",
+    "tech",
+    "geopolitics",
+    "climate",
+    "culture",
+    "current_affairs",
+)
 STAGE3_LANE_QUOTAS: dict[str, int] = {
-    lane: MIN_QUOTA_PER_LANE for lane in STAGE3_LANES
+    lane: (SPORTS_MIN_QUOTA if lane == "sports" else MIN_QUOTA_PER_LANE)
+    for lane in STAGE3_LANES
 }
 VALID_GEN_Z_MECHANISMS = frozenset(
     {
@@ -79,14 +90,25 @@ from pipeline.ingest import (  # noqa: E402
     clusters_are_duplicate_event,
     compute_text_cosine_matrix,
     infer_primary_story_region,
+    infer_sports_subtags,
+    is_dedicated_sports_item,
     is_topic_radar_item,
     is_verified_table3_sports_item,
 )
+from pipeline.lane_judge import (  # noqa: E402
+    apply_judged_lane_to_domains,
+    judge_story_lane,
+    primary_lane_to_quota_bucket,
+    quota_bucket_to_primary_lane,
+)
 from pipeline.models import (  # noqa: E402
+    DEFAULT_PRIMARY_LANE,
     NLI_MAX_ATTEMPTS,
     Briefing,
     FacetBreakdown,
+    LaneClassification,
     NLIVerdict,
+    PrimaryLane,
     validate_briefing_citations,
     validate_facet_citations,
 )
@@ -385,16 +407,19 @@ def normalize_live_briefing_payload(
 
     cluster_domains = [str(d).strip() for d in cluster.get("domains", []) if str(d).strip()]
     citable_for_lane = _citable_items(cluster)
-    effective_lane = str(
-        cluster.get("lane")
-        or classify_cluster_lane(
-            citable_for_lane, cluster.get("headline_candidates"), cluster_domains
+    effective_lane = primary_lane_to_quota_bucket(
+        str(
+            cluster.get("lane")
+            or classify_cluster_lane(
+                citable_for_lane, cluster.get("headline_candidates"), cluster_domains
+            )
         )
     )
+    fallback_domain = quota_bucket_to_primary_lane(effective_lane).value
     domains = list(
         dict.fromkeys(
             str(d).strip()
-            for d in (raw.get("domains") or cluster_domains or ["Geopolitics"])
+            for d in (raw.get("domains") or cluster_domains or [fallback_domain])
             if str(d).strip()
         )
     )
@@ -409,12 +434,22 @@ def normalize_live_briefing_payload(
             and not any(d.lower() == "football" for d in domains)
         ):
             domains.insert(1, "Football")
-    elif not any(is_verified_table3_sports_item(it) for it in citable_for_lane):
-        domains = [
-            d
-            for d in domains
-            if re.sub(r"\(.*?\)", "", d).strip().lower() not in _SPORTS_SUBDOMAINS
-        ] or ["Geopolitics"]
+        domains = [d for d in domains if d.lower() != "geopolitics"]
+    else:
+        if not any(is_verified_table3_sports_item(it) for it in citable_for_lane):
+            domains = [
+                d
+                for d in domains
+                if re.sub(r"\(.*?\)", "", d).strip().lower() not in _SPORTS_SUBDOMAINS
+            ]
+        if effective_lane != "geopolitics":
+            domains = [
+                d
+                for d in domains
+                if d.strip().lower() not in {"geopolitics", "diplomacy", "defense", "defence"}
+            ]
+        if not domains:
+            domains = [fallback_domain or DEFAULT_PRIMARY_LANE.value]
     cluster_regions = [str(r).strip() for r in cluster.get("regions", []) if str(r).strip()]
     regions = list(
         dict.fromkeys(
@@ -485,6 +520,62 @@ def normalize_live_briefing_payload(
         "uncertainties": uncertainties,
         "source_outlets": outlets,
     }
+
+
+def verify_briefing_lane_gate(
+    briefing_raw: dict[str, Any],
+    cluster: Mapping[str, Any],
+    *,
+    dry_run: bool = False,
+    router: Any | None = None,
+) -> tuple[dict[str, Any], LaneClassification]:
+    """Final LLM-as-a-Judge lane verification gate run right before Stage 3 output / Supabase upsert."""
+    citable = _citable_items(cluster)
+    verified_sports = bool(cluster.get("verified_sports_single_outlet")) or (
+        bool(citable)
+        and sum(1 for it in citable if is_verified_table3_sports_item(it)) * 2 >= len(citable)
+    )
+    body_obj = briefing_raw.get("body") if isinstance(briefing_raw.get("body"), Mapping) else {}
+    summary = " ".join(
+        str(part or "").strip()
+        for part in (
+            briefing_raw.get("dek"),
+            body_obj.get("what_happened"),
+            body_obj.get("why_it_matters"),
+        )
+        if str(part or "").strip()
+    )
+    headline = str(briefing_raw.get("headline") or "").strip()
+
+    judged = judge_story_lane(
+        headline=headline,
+        summary=summary,
+        items=citable,
+        outlets=briefing_raw.get("source_outlets"),
+        regions=briefing_raw.get("regions"),
+        verified_sports=verified_sports,
+        dry_run=dry_run,
+        router=router,
+    )
+
+    sports_subtags = (
+        infer_sports_subtags(citable, headline)
+        if judged.primary_lane is PrimaryLane.SPORTS
+        else []
+    )
+    updated = dict(briefing_raw)
+    updated["domains"] = apply_judged_lane_to_domains(
+        judged,
+        briefing_raw.get("domains"),
+        sports_subtags=sports_subtags,
+    )
+    if judged.primary_lane is PrimaryLane.SPORTS:
+        if (
+            any(d in _FOOTBALL_LEAGUE_LABELS or d.lower() == "soccer" for d in updated["domains"])
+            and not any(d.lower() == "football" for d in updated["domains"])
+        ):
+            updated["domains"].insert(1, "Football")
+    return updated, judged
 
 
 def normalize_live_facet_payload(
@@ -882,19 +973,41 @@ def compute_cluster_composite_score(
     return sig_score + min(outlet_count, 6) * 0.25
 
 
+def _is_sports_candidate(
+    cand_res: Mapping[str, Any],
+    cand_cluster: Mapping[str, Any] | None = None,
+) -> bool:
+    cluster_obj = cand_cluster or {}
+    if cluster_obj.get("lane") == "sports" or cand_res.get("lane") == "sports":
+        return True
+    if cluster_obj.get("verified_sports_single_outlet"):
+        return True
+    for dom in (*(cand_res.get("primary_domains") or []), *(cluster_obj.get("domains") or [])):
+        if str(dom).strip().lower() == "sports":
+            return True
+    return any(
+        is_dedicated_sports_item(it)
+        for it in (cluster_obj.get("items") or [])
+        if isinstance(it, Mapping)
+    )
+
+
 def select_clusters_for_stage3(
     candidates: Sequence[dict[str, Any]],
     clusters_by_id: Mapping[str, dict[str, Any]] | None = None,
     *,
     max_stories: int = MAX_LIVE_STORIES_PER_RUN,
     min_per_lane: int = MIN_QUOTA_PER_LANE,
+    sports_min_quota: int = SPORTS_MIN_QUOTA,
     max_per_lane: int = MAX_QUOTA_PER_LANE,
     max_per_region: int = MAX_STORIES_PER_PRIMARY_REGION,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, int]]:
-    """2-pass Stage 3 selector:
-    Pass 1: Reserve up to `min_per_lane` (2) highest-scoring stories per lane (`sports`, `markets`, `tech`, `geopolitics`).
-    Pass 2: Fill remaining slots up to `max_stories` (20, including unused rollover slots) strictly by composite score,
-            enforcing `lane_counts[lane] < max_per_lane` (5) and exempting `sports` from `max_per_region`.
+    """2-pass Stage 3 selector with dedicated 3-5 Sports slot guarantee and zero Geopolitics catch-all coercion:
+    Pass 1A: Reserve up to `min_per_lane` (2) highest-scoring stories per core lane (`sports`, `markets`, `tech`, `geopolitics`).
+    Pass 1B: Boost `sports` up to `sports_min_quota` (4, guaranteeing 3-5 Sports slots when candidates exist).
+    Pass 2: Fill remaining slots up to `max_stories` (20) across all lanes (`sports`, `markets`, `tech`, `geopolitics`,
+            `climate`, `culture`, `current_affairs`) strictly by composite score, capping each lane at `max_per_lane` (5)
+            and exempting `sports` from `max_per_region`.
     """
     cluster_map = clusters_by_id or {}
     lane_counts: dict[str, int] = {lane: 0 for lane in STAGE3_LANES}
@@ -909,7 +1022,7 @@ def select_clusters_for_stage3(
     for idx, cand_res in enumerate(candidates):
         cid = str(cand_res.get("cluster_id") or f"cand_{idx}")
         cand_cluster = cluster_map.get(cid, cand_res)
-        lane = str(
+        raw_lane = str(
             cand_cluster.get("lane")
             or cand_res.get("lane")
             or classify_cluster_lane(
@@ -918,8 +1031,11 @@ def select_clusters_for_stage3(
                 cand_res.get("primary_domains") or cand_cluster.get("domains"),
             )
         )
-        if lane not in lane_counts:
-            lane = "geopolitics"
+        lane = primary_lane_to_quota_bucket(raw_lane)
+        if lane not in STAGE3_EXTENDED_LANES:
+            lane = "current_affairs"
+        if lane not in lane_counts and lane in STAGE3_EXTENDED_LANES:
+            lane_counts[lane] = 0
         primary_region = infer_primary_story_region(
             cand_cluster,
             cand_res.get("primary_regions") or cand_cluster.get("regions"),
@@ -957,7 +1073,7 @@ def select_clusters_for_stage3(
         if lane != "sports" and reg and reg != "GLOBAL":
             region_counts[reg] = region_counts.get(reg, 0) + 1
 
-    # Pass 1: Reserve up to `min_per_lane` (2) highest-scoring stories per lane (up to 8 guaranteed slots)
+    # Pass 1A: Reserve base `min_per_lane` (2) highest-scoring stories per core lane
     for target_lane in STAGE3_LANES:
         for pos, (_comp, _tie, lane, _reg, _res) in enumerate(enriched):
             if len(selected) >= max_stories or lane_counts[target_lane] >= min(min_per_lane, max_per_lane):
@@ -965,7 +1081,16 @@ def select_clusters_for_stage3(
             if lane == target_lane and _can_select(pos, min_per_lane):
                 _record_select(pos)
 
-    # Pass 2: Fill remaining slots (including unused rollover slots) strictly by composite score with max_per_lane cap
+    # Pass 1B: Guarantee dedicated 3-5 Sports slots (`sports_min_quota` = 4) when candidates exist
+    effective_sports_min = min(max_per_lane, max(min_per_lane, sports_min_quota))
+    if lane_counts["sports"] < effective_sports_min and len(selected) < max_stories:
+        for pos, (_comp, _tie, lane, _reg, _res) in enumerate(enriched):
+            if len(selected) >= max_stories or lane_counts["sports"] >= effective_sports_min:
+                break
+            if lane == "sports" and _can_select(pos, effective_sports_min):
+                _record_select(pos)
+
+    # Pass 2: Fill remaining slots (including Climate, Culture, Current Affairs & rollover) by composite score
     for pos in range(len(enriched)):
         if len(selected) >= max_stories:
             break
@@ -977,37 +1102,37 @@ def select_clusters_for_stage3(
             continue
         cid = str(cand_res.get("cluster_id") or f"cand_{pos}")
         if lane_counts.get(lane, 0) >= max_per_lane:
-            dropped.append(
-                {
-                    "cluster_id": cid,
-                    "reason": "lane_cap",
-                    "detail": f"Lane '{lane}' capped at max {max_per_lane} briefings per run (composite={comp:.2f}).",
-                }
-            )
+            reason_code = "lane_cap"
+            detail_msg = f"Lane '{lane}' capped at max {max_per_lane} briefings per run (composite={comp:.2f})."
         elif not _region_ok(lane, reg):
-            dropped.append(
-                {
-                    "cluster_id": cid,
-                    "reason": "region_cap",
-                    "detail": f"Primary region {reg} capped at max {max_per_region} non-sports briefings per run (lane={lane}).",
-                }
-            )
+            reason_code = "region_cap"
+            detail_msg = f"Primary region {reg} capped at max {max_per_region} non-sports briefings per run (lane={lane})."
         else:
-            dropped.append(
-                {
-                    "cluster_id": cid,
-                    "reason": "per_run_cap",
-                    "detail": f"Exceeded max_stories={max_stories} after 2-pass composite selection (lane={lane}, composite={comp:.2f}).",
-                }
-            )
+            reason_code = "per_run_cap"
+            detail_msg = f"Exceeded max_stories={max_stories} after 2-pass composite selection (lane={lane}, composite={comp:.2f})."
+        drop_item = {
+            "cluster_id": cid,
+            "lane": lane,
+            "reason": reason_code,
+            "detail": detail_msg,
+        }
+        dropped.append(drop_item)
+        if lane == "sports":
+            logger.info("[sports-drop] Stage 3 queue %s (%s): %s", cid, reason_code, detail_msg)
 
+    extra_summary = "".join(
+        f", {k}={v}"
+        for k, v in lane_counts.items()
+        if k not in STAGE3_LANES and v > 0
+    )
     logger.info(
-        "Selected %d clusters: sports=%d, markets=%d, tech=%d, geopolitics=%d",
+        "Selected %d clusters: sports=%d, markets=%d, tech=%d, geopolitics=%d%s",
         len(selected),
         lane_counts["sports"],
         lane_counts["markets"],
         lane_counts["tech"],
         lane_counts["geopolitics"],
+        extra_summary,
     )
     return selected, dropped, lane_counts
 
@@ -1087,13 +1212,16 @@ def select_stage3_publish_queue(
                     matched_story = str(r_pseudo["story_id"])
                     break
             if matched_story is not None:
-                dropped.append(
-                    {
-                        "cluster_id": cid,
-                        "reason": "duplicate_recent_48h",
-                        "detail": f"Matches story {matched_story} already published within last 48h.",
-                    }
-                )
+                is_sp = _is_sports_candidate(cand_res, cand_clusters[c_idx])
+                drop_rec = {
+                    "cluster_id": cid,
+                    "lane": "sports" if is_sp else str(cand_clusters[c_idx].get("lane") or "current_affairs"),
+                    "reason": "duplicate_recent_48h",
+                    "detail": f"Matches story {matched_story} already published within last 48h.",
+                }
+                dropped.append(drop_rec)
+                if is_sp:
+                    logger.info("[sports-drop] Stage 3 dedup %s (duplicate_recent_48h): %s", cid, drop_rec["detail"])
             else:
                 after_recent_indices.append(c_idx)
     else:
@@ -1137,13 +1265,16 @@ def select_stage3_publish_queue(
                     break
 
             if matched_parent_id is not None:
-                dropped.append(
-                    {
-                        "cluster_id": cid,
-                        "reason": "duplicate_topic",
-                        "detail": f"Merged/deduplicated into higher-ranked breaking event {matched_parent_id}.",
-                    }
-                )
+                is_sp = _is_sports_candidate(cand_res, cand_cluster)
+                drop_rec = {
+                    "cluster_id": cid,
+                    "lane": "sports" if is_sp else str(cand_cluster.get("lane") or "current_affairs"),
+                    "reason": "duplicate_topic",
+                    "detail": f"Merged/deduplicated into higher-ranked breaking event {matched_parent_id}.",
+                }
+                dropped.append(drop_rec)
+                if is_sp:
+                    logger.info("[sports-drop] Stage 3 dedup %s (duplicate_topic): %s", cid, drop_rec["detail"])
                 continue
 
             surviving_candidates.append(cand_res)
@@ -1239,13 +1370,14 @@ def run_stage3(
                 assessment = rebalance.after
 
             json_compliant = True
+            active_router: Any | None = None
             if dry_run:
                 briefing_raw, facet_raw, chunks = _load_seed_dry_run_story()
                 regen_fn: RegenerateClaimFn | None = None
             else:
                 from lib.model_router import get_router
 
-                router = get_router()
+                active_router = get_router()
                 chunks = build_chunks_from_cluster(cluster)
                 if not chunks:
                     raise ValueError(
@@ -1259,7 +1391,7 @@ def run_stage3(
                     briefing_user.replace("{{cluster_json}}", json.dumps(sanitized_cluster, indent=2))
                     .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
                 )
-                briefing_text = router.generate(
+                briefing_text = active_router.generate(
                     b_prompt,
                     system_instruction=briefing_sys,
                     temperature=0.1,
@@ -1275,7 +1407,7 @@ def run_stage3(
                     facet_user.replace("{{story_json}}", json.dumps(briefing_raw, indent=2))
                     .replace("{{chunks_json}}", json.dumps(chunks, indent=2))
                 )
-                facet_text = router.generate(
+                facet_text = active_router.generate(
                     f_prompt,
                     system_instruction=facet_sys,
                     temperature=0.1,
@@ -1288,6 +1420,14 @@ def run_stage3(
                     allowed_list,
                 )
                 regen_fn = _regenerate_claim_with_router
+
+            # Final LLM-as-a-Judge Lane Verification Gate right before Briefing validation & Supabase upsert
+            briefing_raw, verified_lane = verify_briefing_lane_gate(
+                briefing_raw,
+                cluster,
+                dry_run=dry_run,
+                router=active_router,
+            )
 
             chunk_texts = {c["chunk_id"]: c["text"] for c in chunks}
             chunk_urls = {
@@ -1321,6 +1461,7 @@ def run_stage3(
                 {
                     "cluster_id": cluster_id,
                     "story_id": briefing.story_id,
+                    "primary_lane": verified_lane.primary_lane.value,
                     "significance_score": res.get("significance_score"),
                     "briefing": briefing.model_dump(mode="json"),
                     "sources": cluster_sources,
@@ -1358,20 +1499,40 @@ def run_stage3(
             )
         except Exception as exc:
             reason_code, concise_detail = format_concise_drop_reason(exc)
+            is_sp = _is_sports_candidate(res, cluster)
             logger.warning(
                 "Dropped Stage 3 cluster %s (%s): %s",
                 cluster_id,
                 reason_code,
                 concise_detail,
             )
+            if is_sp:
+                logger.warning(
+                    "[sports-drop] Stage 3 synthesis/NLI %s (%s): %s",
+                    cluster_id,
+                    reason_code,
+                    concise_detail,
+                )
             skipped_stories.append(
                 {
                     "cluster_id": cluster_id,
+                    "lane": "sports" if is_sp else str(cluster.get("lane") or "current_affairs"),
                     "reason": reason_code,
                     "detail": concise_detail,
                     "error": f"{reason_code}: {concise_detail}",
                 }
             )
+
+    sports_input_count = sum(
+        1 for r in all_publish_results if _is_sports_candidate(r, clusters_by_id.get(str(r.get("cluster_id"))))
+    )
+    sports_selected_count = sum(
+        1 for r in publish_results if _is_sports_candidate(r, clusters_by_id.get(str(r.get("cluster_id"))))
+    )
+    sports_published_count = sum(
+        1 for s in stories_output if s.get("primary_lane") == PrimaryLane.SPORTS.value
+    )
+    sports_drops = [sk for sk in skipped_stories if sk.get("lane") == "sports"]
 
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -1382,6 +1543,13 @@ def run_stage3(
         "story_count": len(stories_output),
         "skipped_story_count": len(skipped_stories),
         "rejected_claim_count": len(all_rejected),
+        "sports_diagnostics": {
+            "publish_ready_sports_candidates": sports_input_count,
+            "selected_sports_slots": sports_selected_count,
+            "published_sports_stories": sports_published_count,
+            "sports_dropped_count": len(sports_drops),
+            "sports_drops": sports_drops,
+        },
         "stories": stories_output,
         "skipped_stories": skipped_stories,
         "rejected_nli_claims": all_rejected,
@@ -1441,9 +1609,13 @@ def main() -> None:
     for sk in result.get("skipped_stories", []):
         reason = sk.get("reason", "dropped")
         detail = sk.get("detail") or sk.get("error", "")
-        print(f"  [dropped] {sk['cluster_id']} (reason={reason}): {detail[:130]}")
+        lane_prefix = "[sports-drop]" if sk.get("lane") == "sports" else "[dropped]"
+        print(f"  {lane_prefix} {sk['cluster_id']} (reason={reason}): {detail[:130]}")
+    sp_diag = result.get("sports_diagnostics", {})
     print(
-        f"Stage 3 summary: {result['story_count']}/{result['publish_ready_input_count']} publish-ready cluster(s) verified, "
+        f"Stage 3 summary: {result['story_count']}/{result['publish_ready_input_count']} publish-ready cluster(s) verified "
+        f"(sports: {sp_diag.get('published_sports_stories', 0)} published / {sp_diag.get('selected_sports_slots', 0)} selected / "
+        f"{sp_diag.get('publish_ready_sports_candidates', 0)} Stage-1 ready), "
         f"{result['skipped_story_count']} dropped (dry_run={result['dry_run']}, rejected_claims={result['rejected_claim_count']}) "
         f"-> {args.output}"
     )

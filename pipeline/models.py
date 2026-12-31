@@ -43,6 +43,9 @@ from pydantic import (
 __all__ = [
     "ChunkId",
     "Decision",
+    "PrimaryLane",
+    "DEFAULT_PRIMARY_LANE",
+    "LaneClassification",
     "GenZMechanism",
     "ClaimType",
     "Confidence",
@@ -101,6 +104,50 @@ class Decision(str, Enum):
     PUBLISH = "publish"
     HOLD = "hold_for_more_evidence"
     REJECT = "reject"
+
+
+class PrimaryLane(str, Enum):
+    SPORTS = "Sports"
+    TECH = "Tech"
+    BUSINESS_MARKETS = "Business & Markets"
+    GEOPOLITICS = "Geopolitics"
+    CLIMATE_SCIENCE = "Climate & Science"
+    CULTURE_ENTERTAINMENT = "Culture & Entertainment"
+    CURRENT_AFFAIRS = "Current Affairs"
+
+
+DEFAULT_PRIMARY_LANE = PrimaryLane.CURRENT_AFFAIRS
+
+
+class LaneClassification(_StrictModel):
+    """Strict Pydantic schema for the Stage 1 & Stage 3 LLM-as-a-Judge Lane Classifier."""
+
+    primary_lane: PrimaryLane
+    secondary_domains: list[str] = Field(default_factory=list, max_length=4)
+    is_state_geopolitics: bool
+    rationale: str = Field(min_length=1)
+
+    @field_validator("secondary_domains")
+    @classmethod
+    def _unique_secondary_domains(cls, v: list[str]) -> list[str]:
+        return _require_unique(v, "secondary_domains")
+
+    @field_validator("rationale")
+    @classmethod
+    def _rationale_max_50_words(cls, v: str) -> str:
+        if _word_count(v) > 50:
+            raise ValueError(f"rationale must be <= 50 words, got {_word_count(v)}")
+        return v
+
+    @model_validator(mode="after")
+    def _enforce_negative_geopolitics_rule(self) -> "LaneClassification":
+        if self.primary_lane is PrimaryLane.GEOPOLITICS and not self.is_state_geopolitics:
+            raise ValueError(
+                "Negative Geopolitics Rule violated: primary_lane='Geopolitics' requires "
+                "is_state_geopolitics=True (state-to-state diplomacy, military conflict, "
+                "sanctions, treaties, or national elections/foreign policy)."
+            )
+        return self
 
 
 class GenZMechanism(str, Enum):

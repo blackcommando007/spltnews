@@ -34,11 +34,20 @@ from pipeline.ingest import (  # noqa: E402
     _SPORTS_SUBDOMAINS,
     classify_cluster_lane,
     infer_primary_story_region,
+    infer_sports_subtags,
+    is_dedicated_sports_item,
     is_topic_radar_item,
     is_verified_table3_sports_item,
     select_domain_balanced_entries,
 )
+from pipeline.lane_judge import (  # noqa: E402
+    apply_judged_lane_to_domains,
+    judge_story_lane,
+    primary_lane_to_quota_bucket,
+)
 from pipeline.models import (  # noqa: E402
+    DEFAULT_PRIMARY_LANE,
+    PrimaryLane,
     SignificanceResult,
     validate_significance_citations,
 )
@@ -59,7 +68,7 @@ _SUB_SCORE_KEYS = (
 )
 _INCOHERENT_MAX_SCORE = 3
 _SINGLE_SOURCE_BOILERPLATE_RE = re.compile(
-    r"\b(?:single[- ]source|single[- ]outlet|one outlet|second outlet|additional outlet|corroborat)\b",
+    r"\b(?:single[- ]source|single[- ]outlet|one outlet|second outlet|additional outlet|corroborat|unconfirmed rumou?r|awaiting official confirmation|official confirmation|not officially confirmed)\b",
     re.IGNORECASE,
 )
 
@@ -95,14 +104,20 @@ def collect_cluster_chunk_ids(cluster: dict[str, Any]) -> list[str]:
 
 def render_user_prompt(template: str, cluster: dict[str, Any]) -> str:
     citable_items = _citable_cluster_items(cluster)
+    has_verified_sports_desk = bool(cluster.get("verified_sports_single_outlet", False)) or (
+        bool(citable_items)
+        and any(is_verified_table3_sports_item(it) for it in citable_items)
+    )
     cluster_payload: dict[str, Any] = {
         "cluster_id": cluster["cluster_id"],
+        "lane": cluster.get("lane") or classify_cluster_lane(citable_items, cluster.get("headline_candidates")),
         "headline_candidates": cluster.get("headline_candidates", []),
         "domains": cluster.get("domains", []),
         "regions": cluster.get("regions", []),
         "verified_sports_single_outlet": bool(
             cluster.get("verified_sports_single_outlet", False)
         ),
+        "verified_sports_desk": has_verified_sports_desk,
         "items": [
             {
                 "source_id": it.get("source_id", ""),
@@ -270,23 +285,69 @@ def _normalize_chunk_citations(
     return cleaned
 
 
+def _cluster_lead_headline_and_summary(
+    cluster: Mapping[str, Any],
+    citable_items: list[dict[str, Any]],
+) -> tuple[str, str]:
+    headlines = [str(h).strip() for h in (cluster.get("headline_candidates") or []) if str(h).strip()]
+    lead_headline = headlines[0] if headlines else (
+        str(citable_items[0].get("title") or "").strip() if citable_items else str(cluster.get("cluster_id") or "")
+    )
+    summary = " ".join(
+        headlines[1:4]
+        + [f"{it.get('title', '')}. {str(it.get('summary', ''))[:220]}" for it in citable_items[:4]]
+    ).strip()
+    return lead_headline, summary
+
+
+def _is_verified_sports_cluster(
+    cluster: Mapping[str, Any],
+    citable_items: list[dict[str, Any]],
+) -> bool:
+    if cluster.get("verified_sports_single_outlet"):
+        return True
+    return bool(citable_items) and (
+        sum(1 for it in citable_items if is_verified_table3_sports_item(it)) * 2 >= len(citable_items)
+    )
+
+
 def score_cluster(
     cluster: dict[str, Any],
     *,
     system_prompt: str,
     user_template: str,
     dry_run: bool = False,
+    router: Any | None = None,
 ) -> SignificanceResult:
+    citable_items = _citable_cluster_items(cluster)
+    lead_headline, summary_text = _cluster_lead_headline_and_summary(cluster, citable_items)
+    verified_sports = _is_verified_sports_cluster(cluster, citable_items)
+
+    # Run Stage 1 LLM-as-a-Judge Lane Classifier via lib/model_router.py (never defaulting to Geopolitics)
+    judged_lane = judge_story_lane(
+        headline=lead_headline,
+        summary=summary_text,
+        items=citable_items,
+        regions=cluster.get("regions"),
+        verified_sports=verified_sports,
+        dry_run=dry_run,
+        router=router,
+    )
+    cluster["primary_lane"] = judged_lane.primary_lane.value
+    cluster["lane"] = primary_lane_to_quota_bucket(judged_lane.primary_lane)
+
     user_prompt = render_user_prompt(user_template, cluster)
     allowed_chunks = collect_cluster_chunk_ids(cluster)
 
     if dry_run:
         raw_json = _build_dry_run_response(cluster)
     else:
-        from lib.model_router import get_router
+        active_router = router
+        if active_router is None:
+            from lib.model_router import get_router
 
-        router = get_router()
-        raw_json = router.generate(
+            active_router = get_router()
+        raw_json = active_router.generate(
             user_prompt,
             system_instruction=system_prompt,
             temperature=0.0,
@@ -294,65 +355,59 @@ def score_cluster(
         )
 
     parsed = json.loads(_strip_json_fences(raw_json))
-    if isinstance(parsed, dict) and not dry_run:
+    if isinstance(parsed, dict):
         parsed["cluster_id"] = str(cluster.get("cluster_id") or parsed.get("cluster_id") or "")
-        parsed["evidence_chunk_ids"] = _normalize_chunk_citations(
-            parsed.get("evidence_chunk_ids"), allowed_chunks
-        )
+        if not dry_run:
+            parsed["evidence_chunk_ids"] = _normalize_chunk_citations(
+                parsed.get("evidence_chunk_ids"), allowed_chunks
+            )
         for list_key in ("primary_domains", "primary_regions", "missing_evidence"):
             if isinstance(parsed.get(list_key), list):
                 parsed[list_key] = list(
                     dict.fromkeys(str(x).strip() for x in parsed[list_key] if str(x).strip())
                 )
 
-        # Prevent non-sports Geopolitics/Tech clusters from acquiring stray Sports/Football tags
-        citable_items = _citable_cluster_items(cluster)
-        cluster_lane = str(
-            cluster.get("lane")
-            or classify_cluster_lane(citable_items, cluster.get("headline_candidates"))
+        sports_subtags = (
+            infer_sports_subtags(citable_items, lead_headline)
+            if judged_lane.primary_lane is PrimaryLane.SPORTS
+            else []
         )
-        if (
-            cluster_lane != "sports"
-            and not any(is_verified_table3_sports_item(it) for it in citable_items)
-            and isinstance(parsed.get("primary_domains"), list)
-        ):
-            filtered_domains = [
-                d
-                for d in parsed["primary_domains"]
-                if re.sub(r"\(.*?\)", "", str(d)).strip().lower() not in _SPORTS_SUBDOMAINS
-            ]
-            if filtered_domains:
-                parsed["primary_domains"] = filtered_domains
+        parsed["primary_domains"] = apply_judged_lane_to_domains(
+            judged_lane,
+            parsed.get("primary_domains") or cluster.get("domains") or [DEFAULT_PRIMARY_LANE.value],
+            sports_subtags=sports_subtags,
+        )
 
-        if cluster.get("verified_sports_single_outlet") and isinstance(
-            parsed.get("missing_evidence"), list
-        ):
-            parsed["missing_evidence"] = [
-                m
-                for m in parsed["missing_evidence"]
-                if not _SINGLE_SOURCE_BOILERPLATE_RE.search(str(m))
-            ]
+        if not dry_run:
+            if (
+                verified_sports
+                or any(is_verified_table3_sports_item(it) for it in citable_items)
+            ) and isinstance(parsed.get("missing_evidence"), list):
+                parsed["missing_evidence"] = [
+                    m
+                    for m in parsed["missing_evidence"]
+                    if not _SINGLE_SOURCE_BOILERPLATE_RE.search(str(m))
+                ]
 
-        raw_sub = parsed.get("sub_scores")
-        if isinstance(raw_sub, dict) and all(
-            isinstance(raw_sub.get(k), int) and not isinstance(raw_sub.get(k), bool)
-            for k in _SUB_SCORE_KEYS
-        ):
-            total_sub = sum(int(raw_sub[k]) for k in _SUB_SCORE_KEYS)
-            parsed["significance_score"] = total_sub
-            if parsed.get("coherent") is not False:
-                if total_sub <= 4:
-                    parsed["decision"] = "reject"
-                elif total_sub <= 6:
-                    parsed["decision"] = "hold_for_more_evidence"
-                elif int(raw_sub.get("evidence_quality", 1)) > 0 and not parsed.get("missing_evidence"):
-                    parsed["decision"] = "publish"
-        if isinstance(parsed.get("rationale"), str):
-            words = parsed["rationale"].split()
-            if len(words) > 58:
-                parsed["rationale"] = " ".join(words[:58]).rstrip(",;:") + "."
+            raw_sub = parsed.get("sub_scores")
+            if isinstance(raw_sub, dict) and all(
+                isinstance(raw_sub.get(k), int) and not isinstance(raw_sub.get(k), bool)
+                for k in _SUB_SCORE_KEYS
+            ):
+                total_sub = sum(int(raw_sub[k]) for k in _SUB_SCORE_KEYS)
+                parsed["significance_score"] = total_sub
+                if parsed.get("coherent") is not False:
+                    if total_sub <= 4:
+                        parsed["decision"] = "reject"
+                    elif total_sub <= 6:
+                        parsed["decision"] = "hold_for_more_evidence"
+                    elif int(raw_sub.get("evidence_quality", 1)) > 0 and not parsed.get("missing_evidence"):
+                        parsed["decision"] = "publish"
+            if isinstance(parsed.get("rationale"), str):
+                words = parsed["rationale"].split()
+                if len(words) > 58:
+                    parsed["rationale"] = " ".join(words[:58]).rstrip(",;:") + "."
 
-    if isinstance(parsed, dict):
         parsed = normalize_incoherent_payload(parsed)
 
     result = SignificanceResult.model_validate(parsed)
@@ -376,8 +431,16 @@ def run_stage1(
 
     results: list[SignificanceResult] = []
     skipped_clusters: list[dict[str, str]] = []
+    sports_drop_log: list[dict[str, str]] = []
     for cluster in clusters:
         cid = str(cluster.get("cluster_id", "<unknown>"))
+        citable_for_diag = _citable_cluster_items(cluster)
+        was_sports_candidate = (
+            cluster.get("lane") == "sports"
+            or bool(cluster.get("verified_sports_single_outlet"))
+            or any(is_dedicated_sports_item(it) for it in citable_for_diag)
+        )
+        lead_title = str((cluster.get("headline_candidates") or [cid])[0])
         try:
             scored = score_cluster(
                 cluster,
@@ -386,15 +449,41 @@ def run_stage1(
                 dry_run=dry_run,
             )
             results.append(scored)
-            lead_title = (cluster.get("headline_candidates") or [cid])[0]
             logger.info(
-                "Scored %s (%d outlets): %d/10 (%s) — %s",
+                "Scored %s [lane=%s] (%d outlets): %d/10 (%s) — %s",
                 cid,
-                len({it.get("outlet") for it in _citable_cluster_items(cluster) if it.get("outlet")}),
+                (scored.primary_domains or [DEFAULT_PRIMARY_LANE.value])[0],
+                len({it.get("outlet") for it in citable_for_diag if it.get("outlet")}),
                 scored.significance_score,
                 scored.decision.value,
-                str(lead_title)[:80],
+                lead_title[:80],
             )
+            is_sports_after = (
+                was_sports_candidate
+                or cluster.get("lane") == "sports"
+                or any(d.lower() == "sports" for d in scored.primary_domains)
+            )
+            if is_sports_after and not scored.should_publish:
+                if not scored.coherent:
+                    sp_reason = "stage1_incoherent"
+                elif scored.significance_score < 7:
+                    sp_reason = f"stage1_score_below_7 ({scored.significance_score}/10)"
+                else:
+                    sp_reason = "stage1_hold_missing_evidence"
+                drop_entry = {
+                    "cluster_id": cid,
+                    "headline": lead_title[:110],
+                    "reason": sp_reason,
+                    "detail": scored.rationale[:140],
+                }
+                sports_drop_log.append(drop_entry)
+                logger.info(
+                    "[sports-drop] Stage 1 %s (%s): %s — %s",
+                    cid,
+                    sp_reason,
+                    lead_title[:80],
+                    scored.rationale[:100],
+                )
         except (
             ValidationError,
             ValueError,
@@ -405,16 +494,34 @@ def run_stage1(
         ) as exc:
             logger.warning("Skipping failed Stage 1 score for cluster %s: %s", cid, exc)
             skipped_clusters.append({"cluster_id": cid, "error": str(exc)})
+            if was_sports_candidate:
+                sports_drop_log.append(
+                    {
+                        "cluster_id": cid,
+                        "headline": lead_title[:110],
+                        "reason": f"stage1_error_{type(exc).__name__}",
+                        "detail": str(exc)[:140],
+                    }
+                )
+                logger.warning(
+                    "[sports-drop] Stage 1 error on %s (%s): %s",
+                    cid,
+                    type(exc).__name__,
+                    str(exc)[:120],
+                )
 
     clusters_by_id = {str(c.get("cluster_id")): c for c in clusters}
     publish_ranked: list[tuple[str, SignificanceResult]] = []
     publish_regions: list[str] = []
     non_publish: list[SignificanceResult] = []
     lane_publish_counts: dict[str, int] = {
-        "geopolitics": 0,
+        "sports": 0,
         "markets": 0,
         "tech": 0,
-        "sports": 0,
+        "geopolitics": 0,
+        "climate": 0,
+        "culture": 0,
+        "current_affairs": 0,
     }
 
     for r in sorted(results, key=lambda item: item.significance_score, reverse=True):
@@ -456,6 +563,7 @@ def run_stage1(
         "skipped_count": len(skipped_clusters),
         "publish_count": len(balanced_publish),
         "publish_by_lane": lane_publish_counts,
+        "sports_drop_log": sports_drop_log,
         "results": [r.model_dump(mode="json") for r in ordered_results],
         "skipped_clusters": skipped_clusters,
     }

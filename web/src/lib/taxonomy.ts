@@ -5,13 +5,19 @@ export type PrimaryCategoryId =
   | "sports"
   | "markets-economy"
   | "geopolitics"
+  | "climate-science"
+  | "culture-entertainment"
+  | "current-affairs"
   | "regions";
 
 export type EditorialThemeId =
   | "tech"
   | "sports"
   | "markets-economy"
-  | "geopolitics";
+  | "geopolitics"
+  | "climate-science"
+  | "culture-entertainment"
+  | "current-affairs";
 
 export interface TaxonomyCategory {
   id: PrimaryCategoryId;
@@ -39,13 +45,28 @@ export const TAXONOMY_CATEGORIES: readonly TaxonomyCategory[] = [
   },
   {
     id: "markets-economy",
-    label: "Markets & Economy",
+    label: "Business & Markets",
     subTags: ["Macro", "Markets", "Business", "Trade", "Crypto"],
   },
   {
     id: "geopolitics",
     label: "Geopolitics",
-    subTags: ["Defense", "Energy", "Diplomacy", "Policy"],
+    subTags: ["Defense", "Diplomacy", "Sanctions", "Security"],
+  },
+  {
+    id: "climate-science",
+    label: "Climate & Science",
+    subTags: ["Climate", "Weather", "Science", "Energy", "Health"],
+  },
+  {
+    id: "culture-entertainment",
+    label: "Culture & Entertainment",
+    subTags: ["Film & TV", "Culture", "Media", "Music", "Gaming"],
+  },
+  {
+    id: "current-affairs",
+    label: "Current Affairs",
+    subTags: ["Policy", "Society", "Law", "Education"],
   },
   {
     id: "regions",
@@ -77,18 +98,41 @@ const SUBTAG_KEYWORDS: Record<string, readonly string[]> = {
   Trade: ["trade", "tariff", "tariffs", "exporters", "exports", "imports", "supply chain", "embargo"],
   Crypto: ["crypto", "bitcoin", "ethereum", "stablecoin", "blockchain", "defi", "token"],
 
-  // Geopolitics
-  Defense: ["defense", "defence", "military", "nato", "security", "naval", "missile", "deterrence"],
-  Energy: ["energy", "oil", "lng", "gas", "grid", "nuclear", "renewables", "solar", "commodity"],
-  Diplomacy: ["diplomacy", "summit", "treaty", "bilateral", "foreign ministry", "sanctions", "alliance"],
+  // Geopolitics (strictly state-to-state diplomacy, defense, sanctions, treaties)
+  Defense: ["defense", "defence", "military", "nato", "naval", "missile", "deterrence", "airstrike"],
+  Diplomacy: ["diplomacy", "summit", "treaty", "bilateral", "foreign ministry", "foreign minister", "alliance"],
+  Sanctions: ["sanctions", "embargo", "blockade", "security council"],
+  Security: ["national security", "ceasefire", "sovereignty", "border"],
+
+  // Climate & Science
+  Climate: ["climate", "climate change", "global warming", "el niño", "el nino", "la niña", "emissions", "ipcc"],
+  Weather: ["extreme weather", "heatwave", "wildfire", "hurricane", "typhoon", "monsoon", "drought", "flood"],
+  Science: ["science", "research", "nasa", "space", "exoplanet", "genome", "laboratory"],
+  Energy: ["energy", "oil", "lng", "gas", "grid", "nuclear", "renewables", "solar", "battery"],
+  Health: ["health", "medical", "clinical trial", "vaccine", "hospital", "who"],
+
+  // Culture & Entertainment
+  "Film & TV": ["film", "movie", "cinema", "box office", "theatrical", "dune", "hollywood", "streaming", "netflix", "disney"],
+  Culture: ["culture", "cultural", "arts", "fashion", "costume", "festival", "museum"],
+  Media: ["media", "entertainment", "creator", "broadcast", "press"],
+  Music: ["music", "album", "concert", "tour", "grammys", "k-pop"],
+  Gaming: ["gaming", "video game", "esports", "console"],
+
+  // Current Affairs
   Policy: ["policy", "policymakers", "regulator", "regulators", "regulation", "legislation", "governance", "budget"],
+  Society: ["society", "public", "community", "demographic", "housing", "migration"],
+  Law: ["lawsuit", "settlement", "court", "supreme court", "attorney general", "litigation"],
+  Education: ["education", "university", "students", "campus", "curriculum"],
 };
 
 const CATEGORY_DOMAIN_ALIASES: Record<EditorialThemeId, readonly string[]> = {
-  tech: ["ai", "tech", "technology", "chips", "semiconductors", "cloud", "cybersecurity", "startups"],
-  sports: ["sports", "football", "f1", "cricket", "tennis", "basketball"],
-  "markets-economy": ["macro", "macroeconomics", "markets", "business", "economy", "finance", "trade", "crypto"],
-  geopolitics: ["geopolitics", "policy", "defense", "defence", "diplomacy", "energy", "world"],
+  tech: ["ai", "tech", "technology", "chips", "semiconductors", "semiconductors/chips", "cloud", "cybersecurity", "startups"],
+  sports: ["sports", "football", "premier league", "la liga", "serie a", "bundesliga", "champions league", "f1", "formula 1", "cricket", "tennis", "basketball", "nba", "golf", "badminton"],
+  "markets-economy": ["business & markets", "markets & economy", "macro", "macroeconomics", "markets", "business", "economy", "finance", "trade", "crypto"],
+  geopolitics: ["geopolitics", "defense", "defence", "diplomacy"],
+  "climate-science": ["climate & science", "climate", "science", "weather", "environment"],
+  "culture-entertainment": ["culture & entertainment", "culture", "entertainment", "film", "media", "arts"],
+  "current-affairs": ["current affairs", "current_affairs", "general", "society"],
 };
 
 function buildSearchableTokens(story: Briefing): {
@@ -170,38 +214,72 @@ export function storyMatchesSubTag(
 }
 
 export function inferEditorialTheme(story: Briefing): EditorialThemeId {
-  const lowerDomains = [
-    ...story.domains,
-    ...(story.tags ?? []),
-  ].map((d) => d.trim().toLowerCase());
-  const exactTokens = new Set(lowerDomains);
+  const orderedDomains = story.domains.map((d) => d.trim().toLowerCase());
+  const allTokens = new Set([
+    ...orderedDomains,
+    ...(story.tags ?? []).map((t) => t.trim().toLowerCase()),
+  ]);
 
-  // Check primary domain order first so a Geopolitics or Tech story never drifts into Sports
-  for (const domain of lowerDomains) {
-    if (domain === "sports" || (exactTokens.has("sports") && CATEGORY_DOMAIN_ALIASES.sports.includes(domain))) {
+  // 1. Respect story.domains order first (where domains[0] is the LLM-Judge verified primary_lane)
+  for (const domain of orderedDomains) {
+    if (
+      domain === "sports" ||
+      (allTokens.has("sports") && CATEGORY_DOMAIN_ALIASES.sports.includes(domain))
+    ) {
       return "sports";
     }
-    if (CATEGORY_DOMAIN_ALIASES.geopolitics.includes(domain)) return "geopolitics";
-    if (CATEGORY_DOMAIN_ALIASES.tech.includes(domain)) return "tech";
+    if (CATEGORY_DOMAIN_ALIASES["climate-science"].includes(domain)) {
+      return "climate-science";
+    }
+    if (CATEGORY_DOMAIN_ALIASES["culture-entertainment"].includes(domain)) {
+      return "culture-entertainment";
+    }
     if (CATEGORY_DOMAIN_ALIASES["markets-economy"].includes(domain)) {
       return "markets-economy";
     }
+    if (CATEGORY_DOMAIN_ALIASES.tech.includes(domain)) {
+      return "tech";
+    }
+    if (CATEGORY_DOMAIN_ALIASES["current-affairs"].includes(domain)) {
+      return "current-affairs";
+    }
+    if (CATEGORY_DOMAIN_ALIASES.geopolitics.includes(domain)) {
+      return "geopolitics";
+    }
   }
 
-  // Fallback to non-sports sub-tag inference
-  const order: EditorialThemeId[] = [
-    "geopolitics",
+  // 2. Check tags (non-sports, non-geopolitics specialist lanes first)
+  const specialistOrder: EditorialThemeId[] = [
+    "climate-science",
+    "culture-entertainment",
     "tech",
     "markets-economy",
+    "geopolitics",
+    "current-affairs",
   ];
-  for (const catId of order) {
+  for (const catId of specialistOrder) {
+    if (CATEGORY_DOMAIN_ALIASES[catId].some((alias) => allTokens.has(alias))) {
+      return catId;
+    }
+  }
+
+  // 3. Fallback to non-sports, non-geopolitics sub-tag inference
+  const fallbackOrder: EditorialThemeId[] = [
+    "climate-science",
+    "culture-entertainment",
+    "tech",
+    "markets-economy",
+    "geopolitics",
+  ];
+  for (const catId of fallbackOrder) {
     const cat = TAXONOMY_CATEGORIES.find((c) => c.id === catId);
     if (cat?.subTags.some((st) => storyMatchesSubTag(story, catId, st))) {
       return catId;
     }
   }
 
-  return "geopolitics";
+  // NEVER default unknown/ambiguous stories to "geopolitics" — fallback is "current-affairs"
+  return "current-affairs";
 }
 
 export function getEditorialCategoryLabel(theme: EditorialThemeId): string {
@@ -271,6 +349,18 @@ export function storyMatchesCategory(
   // Sports category requires the explicit "Sports" tag/domain — never loose body-text keyword matching
   if (categoryId === "sports") {
     return hasExactSportsTag(exactTokens);
+  }
+
+  // Geopolitics category requires explicit Geopolitics theme/domain — never loose body-text keyword matching
+  if (categoryId === "geopolitics") {
+    return (
+      inferEditorialTheme(story) === "geopolitics" ||
+      CATEGORY_DOMAIN_ALIASES.geopolitics.some((alias) => exactTokens.has(alias))
+    );
+  }
+
+  if (inferEditorialTheme(story) === categoryId) {
+    return true;
   }
 
   const aliases = CATEGORY_DOMAIN_ALIASES[categoryId] ?? [];

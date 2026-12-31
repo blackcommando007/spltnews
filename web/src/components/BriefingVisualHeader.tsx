@@ -18,6 +18,12 @@ const THEME_GRADIENTS: Record<EditorialThemeId, string> = {
     "bg-gradient-to-br from-slate-950 via-emerald-950 to-teal-950",
   geopolitics: "bg-gradient-to-br from-zinc-950 via-stone-900 to-amber-950",
   sports: "bg-gradient-to-br from-zinc-950 via-rose-950 to-orange-950",
+  "climate-science":
+    "bg-gradient-to-br from-slate-950 via-sky-950 to-emerald-950",
+  "culture-entertainment":
+    "bg-gradient-to-br from-zinc-950 via-purple-950 to-fuchsia-950",
+  "current-affairs":
+    "bg-gradient-to-br from-zinc-950 via-slate-900 to-zinc-800",
 };
 
 const THEME_ACCENT_PILL: Record<EditorialThemeId, string> = {
@@ -26,6 +32,10 @@ const THEME_ACCENT_PILL: Record<EditorialThemeId, string> = {
     "border-emerald-400/30 bg-emerald-400/15 text-emerald-100",
   geopolitics: "border-amber-400/30 bg-amber-400/15 text-amber-100",
   sports: "border-orange-400/30 bg-orange-400/15 text-orange-100",
+  "climate-science": "border-sky-400/30 bg-sky-400/15 text-sky-100",
+  "culture-entertainment":
+    "border-fuchsia-400/30 bg-fuchsia-400/15 text-fuchsia-100",
+  "current-affairs": "border-zinc-400/30 bg-zinc-400/15 text-zinc-100",
 };
 
 function CategoryIcon({ theme }: { theme: EditorialThemeId }) {
@@ -71,6 +81,51 @@ function CategoryIcon({ theme }: { theme: EditorialThemeId }) {
       >
         <circle cx="10" cy="10" r="7" />
         <path d="M5.2 6.8c2.8 1.5 6.8 1.5 9.6 0M5.2 13.2c2.8-1.5 6.8-1.5 9.6 0M10 3v14" />
+      </svg>
+    );
+  }
+  if (theme === "climate-science") {
+    return (
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        className="h-3.5 w-3.5"
+        aria-hidden="true"
+      >
+        <path d="M10 2.8v2.4M10 14.8v2.4M4.9 4.9l1.7 1.7M13.4 13.4l1.7 1.7M2.8 10h2.4M14.8 10h2.4M4.9 15.1l1.7-1.7M13.4 6.6l1.7-1.7" strokeLinecap="round" />
+        <circle cx="10" cy="10" r="3.2" />
+      </svg>
+    );
+  }
+  if (theme === "culture-entertainment") {
+    return (
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        className="h-3.5 w-3.5"
+        aria-hidden="true"
+      >
+        <rect x="3" y="4.5" width="14" height="11" rx="2" />
+        <path d="M8.5 8l4 2-4 2V8z" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (theme === "current-affairs") {
+    return (
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        className="h-3.5 w-3.5"
+        aria-hidden="true"
+      >
+        <rect x="3.5" y="3.5" width="13" height="13" rx="2" />
+        <path d="M6.5 7.5h7M6.5 10.5h7M6.5 13.5h4.5" strokeLinecap="round" />
       </svg>
     );
   }
